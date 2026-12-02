@@ -20,6 +20,9 @@ Repositori resmi: [`hwarangusin/Detektor-Gempa-Tarakan`](https://github.com/hwar
 5. **Asisten Robot AI (TarakanBot) + TTS**
    - Asisten AI berbasis Gemini (Firebase AI Logic + App Check) dengan akses cepat ke **Berita Gempa Terkini**, **Wilayah Evakuasi Terdekat di Tarakan**, serta panduan membuat asisten **Jarvis dengan Python (`pyttsx3` & API lanjutan gaya artikel Medium)**.
 
+## Build APK Otomatis (GitHub Actions)
+Repositori ini dilengkapi workflow `.github/workflows/android-apk.yml` yang otomatis menjalankan unit test dan membangun `TarakanQuake-debug.apk` setiap kali ada *push* ke `main`/`master` atau *tag* rilis (`v*`). Unduh APK langsung dari tab **Actions → TarakanQuake-APK** atau menu **Releases**.
+
 ## Sumber Data Resmi
 - **BMKG** (Badan Meteorologi, Klimatologi, dan Geofisika) — Data Terbuka TEWS
 - **USGS** Earthquake Hazards Program (GeoJSON API)
