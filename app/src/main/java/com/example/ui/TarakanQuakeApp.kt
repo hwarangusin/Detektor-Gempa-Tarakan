@@ -1,5 +1,10 @@
 package com.example.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -9,11 +14,13 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.HealthAndSafety
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Radar
-import androidx.compose.material.icons.filled.SmartToy
+import androidx.compose.material.icons.filled.RecordVoiceOver
+import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.HealthAndSafety
 import androidx.compose.material.icons.outlined.Public
@@ -28,11 +35,14 @@ import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -47,6 +57,7 @@ import com.example.ui.screens.MonitorScreen
 import com.example.ui.screens.QuakeFeedScreen
 import com.example.ui.screens.RadarScreen
 import com.example.ui.screens.SafetyScreen
+import com.example.ui.screens.WeatherTarakanScreen
 import com.example.ui.theme.TarakanQuakeTheme
 
 private enum class AppDestination(
@@ -56,8 +67,9 @@ private enum class AppDestination(
     val unselectedIcon: ImageVector
 ) {
     MONITOR("monitor", "Monitor", Icons.Filled.GraphicEq, Icons.Outlined.GraphicEq),
-    RADAR("radar", "Radar Sesar", Icons.Filled.Radar, Icons.Outlined.Radar),
-    FEED("feed", "Info Gempa", Icons.Filled.Public, Icons.Outlined.Public),
+    RADAR("radar", "Radar", Icons.Filled.Radar, Icons.Outlined.Radar),
+    WEATHER("weather", "Cuaca", Icons.Filled.Cloud, Icons.Outlined.Cloud),
+    FEED("feed", "Gempa", Icons.Filled.Public, Icons.Outlined.Public),
     SAFETY("safety", "Siaga", Icons.Filled.HealthAndSafety, Icons.Outlined.HealthAndSafety)
 }
 
@@ -75,8 +87,27 @@ fun TarakanQuakeApp(viewModel: SeismicViewModel) {
     val alertOverlay by viewModel.alertOverlay.collectAsStateWithLifecycle()
     val sosTorchActive by viewModel.sosTorchActive.collectAsStateWithLifecycle()
     val selectedQuake by viewModel.selectedQuake.collectAsStateWithLifecycle()
+    val weatherUiState by viewModel.weatherUiState.collectAsStateWithLifecycle()
     val isAiSheetOpen by viewModel.isAiSheetOpen.collectAsStateWithLifecycle()
     val aiUiState by viewModel.aiUiState.collectAsStateWithLifecycle()
+
+    val context = LocalContext.current
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+        onResult = { }
+    )
+
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
 
     TarakanQuakeTheme(darkTheme = settings.darkThemeEnabled) {
         val navController = rememberNavController()
@@ -97,12 +128,12 @@ fun TarakanQuakeApp(viewModel: SeismicViewModel) {
                         contentColor = MaterialTheme.colorScheme.onPrimary,
                         icon = {
                             Icon(
-                                imageVector = Icons.Filled.SmartToy,
-                                contentDescription = "Buka Asisten Robot AI Jarvis, Berita Gempa & Evakuasi"
+                                imageVector = Icons.Filled.RecordVoiceOver,
+                                contentDescription = "Buka Asisten Suara AI Indonesia, Info BMKG/USGS & Evakuasi"
                             )
                         },
-                        text = { Text("Tanya AI") },
-                        modifier = Modifier.testTag("robot_ai_fab")
+                        text = { Text("Suara AI") },
+                        modifier = Modifier.testTag("voice_ai_fab")
                     )
                 },
                 bottomBar = {
@@ -130,7 +161,7 @@ fun TarakanQuakeApp(viewModel: SeismicViewModel) {
                                             contentDescription = dest.label
                                         )
                                     },
-                                    label = { Text(dest.label) },
+                                    label = { Text(dest.label, maxLines = 1) },
                                     modifier = Modifier.testTag("nav_${dest.route}")
                                 )
                             }
@@ -164,7 +195,7 @@ fun TarakanQuakeApp(viewModel: SeismicViewModel) {
                                             contentDescription = dest.label
                                         )
                                     },
-                                    label = { Text(dest.label) },
+                                    label = { Text(dest.label, maxLines = 1) },
                                     modifier = Modifier.testTag("rail_${dest.route}")
                                 )
                             }
@@ -186,6 +217,10 @@ fun TarakanQuakeApp(viewModel: SeismicViewModel) {
                                     onToggleMonitoring = viewModel::toggleMonitoring,
                                     onStartCalibration = viewModel::startCalibration,
                                     onTestAlarm = viewModel::triggerTestAlarm,
+                                    onToggleAlarmMaster = {
+                                        viewModel.setAlarmMasterEnabled(!settings.alarmMasterEnabled)
+                                    },
+                                    onTestMagnitudeScale = viewModel::triggerTestBmkgScaleAlarm,
                                     onTriggerTsunamiAlarm = { zoneLabel ->
                                         viewModel.triggerTsunamiAlarm(zoneLabel, isTest = true)
                                     },
@@ -205,6 +240,13 @@ fun TarakanQuakeApp(viewModel: SeismicViewModel) {
                                     onQuakeClick = viewModel::selectQuakeForDetail
                                 )
                             }
+                            composable(AppDestination.WEATHER.route) {
+                                WeatherTarakanScreen(
+                                    weatherState = weatherUiState,
+                                    onRefreshWeather = viewModel::refreshTarakanWeather,
+                                    onSelectWindyLayer = viewModel::selectWindyLayer
+                                )
+                            }
                             composable(AppDestination.FEED.route) {
                                 QuakeFeedScreen(
                                     events = filteredQuakes,
@@ -220,8 +262,12 @@ fun TarakanQuakeApp(viewModel: SeismicViewModel) {
                                     settings = settings,
                                     sosTorchActive = sosTorchActive,
                                     hasFlashlight = viewModel.hasFlashlight,
+                                    isDndBypassGranted = viewModel.isDndBypassGranted,
                                     onToggleSosTorch = viewModel::toggleSosTorch,
                                     onTestAlarm = viewModel::triggerTestAlarm,
+                                    onAlarmMasterToggle = viewModel::setAlarmMasterEnabled,
+                                    onBmkgAutoAlarmToggle = viewModel::setBmkgAutoAlarmEnabled,
+                                    onOpenDndSettings = { viewModel.openDndPolicySettings(context) },
                                     onSirenToggle = viewModel::setSirenEnabled,
                                     onTorchToggle = viewModel::setTorchStrobeEnabled,
                                     onVibrationToggle = viewModel::setVibrationEnabled,
@@ -259,6 +305,7 @@ fun TarakanQuakeApp(viewModel: SeismicViewModel) {
                 EmergencyAlertOverlay(
                     alert = alert,
                     onStopAlarm = { viewModel.dismissAlarm(markFalsePositive = false) },
+                    onDisableAlarmMode = { viewModel.setAlarmMasterEnabled(false) },
                     onMarkFalsePositive = { viewModel.dismissAlarm(markFalsePositive = true) }
                 )
             }

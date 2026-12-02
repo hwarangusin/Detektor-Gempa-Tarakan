@@ -45,6 +45,24 @@ object NetworkModule {
             .build()
             .create(UsgsApiService::class.java)
     }
+
+    val weatherApi: OpenMeteoWeatherApiService by lazy {
+        Retrofit.Builder()
+            .baseUrl("https://api.open-meteo.com/")
+            .client(okHttpClient)
+            .addConverterFactory(MoshiConverterFactory.create(moshi))
+            .build()
+            .create(OpenMeteoWeatherApiService::class.java)
+    }
+
+    val marineApi: OpenMeteoMarineApiService by lazy {
+        Retrofit.Builder()
+            .baseUrl("https://marine-api.open-meteo.com/")
+            .client(okHttpClient)
+            .addConverterFactory(MoshiConverterFactory.create(moshi))
+            .build()
+            .create(OpenMeteoMarineApiService::class.java)
+    }
 }
 
 object QuakeFeedMapper {

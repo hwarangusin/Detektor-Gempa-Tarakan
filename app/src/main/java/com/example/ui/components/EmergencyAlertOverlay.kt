@@ -17,8 +17,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Tsunami
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
@@ -28,6 +31,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -46,6 +50,7 @@ import java.util.Locale
 fun EmergencyAlertOverlay(
     alert: AlertOverlayState,
     onStopAlarm: () -> Unit,
+    onDisableAlarmMode: () -> Unit,
     onMarkFalsePositive: () -> Unit
 ) {
     val transition = rememberInfiniteTransition(label = "siren_bg")
@@ -71,34 +76,92 @@ fun EmergencyAlertOverlay(
         contentAlignment = Alignment.Center
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = Color.White.copy(alpha = 0.16f)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.NotificationsActive,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "${alert.triggerSourceLabel} • Bypass Senyap/DND",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White
+                    )
+                }
+            }
+
             Icon(
                 imageVector = if (alert.isTsunamiAlert) Icons.Filled.Tsunami else Icons.Filled.Warning,
                 contentDescription = if (alert.isTsunamiAlert) "Peringatan tsunami Tarakan" else "Peringatan guncangan gempa",
                 tint = Color.White,
-                modifier = Modifier.size(72.dp)
+                modifier = Modifier.size(68.dp)
             )
 
             Text(
                 text = when {
                     alert.isTsunamiAlert && alert.isTestAlarm -> "SIMULASI ALARM TSUNAMI TARAKAN"
                     alert.isTsunamiAlert -> "PERINGATAN DINI TSUNAMI TARAKAN!"
-                    alert.isTestAlarm -> "SIMULASI ALARM GEMPA"
-                    else -> "GETARAN SESAR TARAKAN TERDETEKSI!"
+                    alert.isTestAlarm -> "UJI ALARM GEMPA TERHUBUNG BMKG"
+                    else -> "PERINGATAN GEMPA BUMI TERDETEKSI!"
                 },
                 style = MaterialTheme.typography.headlineMedium,
                 color = Color.White,
                 textAlign = TextAlign.Center
             )
 
+            if (alert.detectedMagnitude != null && alert.scaleTier != null) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color.Black.copy(alpha = 0.34f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "M ${String.format(Locale.US, "%.1f", alert.detectedMagnitude)} • Skala ${alert.scaleTier.rangeLabel} (${alert.scaleTier.severityLabel})",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = Color(0xFFFDE68A),
+                            textAlign = TextAlign.Center
+                        )
+                        Text(
+                            text = alert.scaleTier.description,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color.White,
+                            textAlign = TextAlign.Center
+                        )
+                        Text(
+                            text = alert.regionLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFFBAE6FD),
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+            }
+
             Text(
                 text = if (alert.isTsunamiAlert) {
                     "SEGERA MENJAUH DARI PESISIR (${alert.tsunamiZoneLabel}). Evakuasi cepat ke dataran tinggi Gunung Selatan, Kampung Enam, atau Bukit Cinta (>20 mdpl)!"
                 } else {
-                    "Segera berlindung (Drop • Cover • Hold On). Jauhi kaca, lemari tinggi, dan tiang listrik."
+                    "Segera berlindung (Drop • Cover • Hold On). Jauhi kaca, lemari tinggi, bangunan retak, dan tiang listrik."
                 },
                 style = MaterialTheme.typography.bodyLarge,
                 color = Color(0xFFFECACA),
@@ -128,7 +191,7 @@ fun EmergencyAlertOverlay(
                             color = Color.White
                         )
                         Text(
-                            text = "Estimasi waktu tiba gelombang pesisir: 8–20 menit dari sesar lepas pantai.",
+                            text = "Terhubung detektor gempa: estimasi gelombang tiba 8–20 menit dari sesar lepas pantai.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = Color(0xFFE0F2FE)
                         )
@@ -147,7 +210,7 @@ fun EmergencyAlertOverlay(
                 }
             }
 
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(4.dp))
 
             Button(
                 onClick = onStopAlarm,
@@ -161,8 +224,18 @@ fun EmergencyAlertOverlay(
                     .testTag("stop_alarm_button")
             ) {
                 Text(
-                    text = if (alert.isTsunamiAlert) "MATIKAN ALARM TSUNAMI" else "MATIKAN ALARM",
+                    text = if (alert.isTsunamiAlert) "MATIKAN ALARM TSUNAMI (OFF)" else "MATIKAN ALARM (OFF MANUAL)",
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                )
+            }
+
+            TextButton(
+                onClick = onDisableAlarmMode,
+                modifier = Modifier.testTag("disable_master_alarm_from_overlay")
+            ) {
+                Text(
+                    text = "Matikan & Set Mode Alarm ke OFF",
+                    color = Color.White
                 )
             }
 

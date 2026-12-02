@@ -1,8 +1,13 @@
 package com.example.ui.components
 
 import android.content.Intent
+import android.media.AudioAttributes
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import android.speech.tts.Voice
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -28,9 +33,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Directions
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Newspaper
-import androidx.compose.material.icons.filled.SmartToy
+import androidx.compose.material.icons.filled.RecordVoiceOver
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.AssistChip
@@ -86,29 +93,149 @@ fun AiAssistantSheet(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var selectedTab by remember { mutableIntStateOf(0) } // 0 = Chat AI, 1 = Berita Gempa, 2 = Evakuasi Terdekat
+    var selectedTab by remember { mutableIntStateOf(0) } // 0 = Suara AI Indonesia, 1 = Info BMKG/USGS, 2 = Evakuasi Terdekat
     var inputText by remember { mutableStateOf("") }
-    var voiceEnabled by remember { mutableStateOf(false) }
+    var voiceEnabled by remember { mutableStateOf(true) }
+    var isTtsReady by remember { mutableStateOf(false) }
+    var voiceStatusLabel by remember { mutableStateOf("Menyiapkan Suara Otomatis...") }
+    var speakingMessageId by remember { mutableStateOf<String?>(null) }
+    var lastAutoSpokenId by remember { mutableStateOf(aiState.messages.lastOrNull()?.id) }
 
-    // On-device Android TextToSpeech for speaking AI responses aloud
-    val tts = remember {
+    // On-device natural Indonesian human-voice TextToSpeech
+    val tts = remember(context) {
         var instance: TextToSpeech? = null
         instance = TextToSpeech(context) { status ->
             if (status == TextToSpeech.SUCCESS) {
-                val idResult = instance?.setLanguage(Locale("id", "ID"))
-                if (idResult == TextToSpeech.LANG_MISSING_DATA || idResult == TextToSpeech.LANG_NOT_SUPPORTED) {
-                    instance?.setLanguage(Locale.US)
+                instance?.setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+                val indonesianLocale = Locale.forLanguageTag("id-ID")
+                val idResult = instance?.setLanguage(indonesianLocale)
+                val idVoices = runCatching {
+                    instance?.voices.orEmpty().filter { voice ->
+                        val lang = voice.locale?.language?.lowercase(Locale.ROOT)
+                        lang == "id" || lang == "in"
+                    }
+                }.getOrDefault(emptyList())
+
+                val bestHumanVoice = idVoices
+                    .filterNot { it.name.contains("robot", ignoreCase = true) }
+                    .sortedWith(
+                        compareByDescending<Voice> { it.quality }
+                            .thenByDescending { it.locale?.country.equals("ID", ignoreCase = true) }
+                            .thenByDescending {
+                                val lower = it.name.lowercase(Locale.ROOT)
+                                lower.contains("network") ||
+                                    lower.contains("wavenet") ||
+                                    lower.contains("neural") ||
+                                    lower.contains("natural")
+                            }
+                            .thenBy { it.latency }
+                    )
+                    .firstOrNull()
+
+                if (bestHumanVoice != null) {
+                    instance?.voice = bestHumanVoice
+                }
+                instance?.setSpeechRate(0.98f)
+                instance?.setPitch(1.02f)
+
+                instance?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                    override fun onStart(utteranceId: String?) {
+                        val baseId = utteranceId?.substringBefore("__seg_")
+                        mainHandler.post { speakingMessageId = baseId }
+                    }
+
+                    override fun onDone(utteranceId: String?) {
+                        if (utteranceId == null) return
+                        val baseId = utteranceId.substringBefore("__seg_")
+                        val isLast = utteranceId.endsWith("__last") || !utteranceId.contains("__seg_")
+                        if (isLast) {
+                            mainHandler.post {
+                                if (speakingMessageId == baseId) speakingMessageId = null
+                            }
+                        }
+                    }
+
+                    @Deprecated("Deprecated in Java")
+                    override fun onError(utteranceId: String?) {
+                        val baseId = utteranceId?.substringBefore("__seg_")
+                        mainHandler.post {
+                            if (speakingMessageId == baseId) speakingMessageId = null
+                        }
+                    }
+
+                    override fun onError(utteranceId: String?, errorCode: Int) {
+                        val baseId = utteranceId?.substringBefore("__seg_")
+                        mainHandler.post {
+                            if (speakingMessageId == baseId) speakingMessageId = null
+                        }
+                    }
+                })
+
+                mainHandler.post {
+                    isTtsReady = true
+                    voiceStatusLabel = when {
+                        idResult == TextToSpeech.LANG_MISSING_DATA ||
+                            idResult == TextToSpeech.LANG_NOT_SUPPORTED -> {
+                            "Suara Otomatis Indonesia"
+                        }
+                        bestHumanVoice != null && bestHumanVoice.quality >= Voice.QUALITY_HIGH -> {
+                            "Suara Otomatis Indonesia (HD)"
+                        }
+                        else -> "Suara Otomatis Indonesia"
+                    }
+                }
+            } else {
+                mainHandler.post {
+                    isTtsReady = false
+                    voiceStatusLabel = "Suara TTS Tidak Tersedia"
                 }
             }
         }
         instance
     }
 
-    DisposableEffect(Unit) {
+    val speakIndonesian: (String, String) -> Unit = remember(tts) {
+        { messageId, rawText ->
+            val cleanText = sanitizeForIndonesianHumanSpeech(rawText)
+            if (cleanText.isNotBlank() && tts != null) {
+                val segments = splitForSmoothSpeech(cleanText)
+                segments.forEachIndexed { index, chunk ->
+                    val queueMode = if (index == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+                    val suffix = if (index == segments.lastIndex) "__last" else ""
+                    val utteranceId = "${messageId}__seg_${index}${suffix}"
+                    tts.speak(chunk, queueMode, null, utteranceId)
+                }
+            }
+        }
+    }
+
+    // Automatically speak immediately once a Q&A dialog completes without requiring any button tap
+    val latestMessage = aiState.messages.lastOrNull()
+    LaunchedEffect(latestMessage?.id, isTtsReady, voiceEnabled) {
+        if (
+            voiceEnabled &&
+            isTtsReady &&
+            latestMessage != null &&
+            !latestMessage.isUser &&
+            latestMessage.id != "welcome_tarakanbot" &&
+            latestMessage.id != lastAutoSpokenId
+        ) {
+            lastAutoSpokenId = latestMessage.id
+            speakIndonesian(latestMessage.id, latestMessage.text)
+        }
+    }
+
+    DisposableEffect(tts) {
         onDispose {
-            tts.stop()
-            tts.shutdown()
+            tts?.stop()
+            tts?.shutdown()
         }
     }
 
@@ -143,7 +270,7 @@ fun AiAssistantSheet(
                 .imePadding()
                 .padding(horizontal = 16.dp)
         ) {
-            // Header Robot Assistant
+            // Header Asisten Suara AI Indonesia
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -161,34 +288,56 @@ fun AiAssistantSheet(
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
-                                imageVector = Icons.Filled.SmartToy,
-                                contentDescription = "Ikon Robot Asisten AI",
+                                imageVector = Icons.Filled.RecordVoiceOver,
+                                contentDescription = "Ikon Suara AI Manusia Indonesia",
                                 tint = SignalCyan
                             )
                         }
                     }
                     Column {
                         Text(
-                            text = "TarakanBot AI • Jarvis & Gempa",
+                            text = "TarakanBot AI",
                             style = MaterialTheme.typography.titleMedium
                         )
-                        Text(
-                            text = "Panduan Python Jarvis (pyttsx3/Medium), Berita Gempa & Evakuasi",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.GraphicEq,
+                                contentDescription = null,
+                                tint = if (voiceEnabled) SafeEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = if (voiceEnabled) {
+                                    "$voiceStatusLabel • Khusus Gempa & Evakuasi"
+                                } else {
+                                    "Suara dimatikan • Khusus Gempa & Evakuasi"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (voiceEnabled) SafeEmerald else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
                 IconButton(
                     onClick = {
                         voiceEnabled = !voiceEnabled
-                        if (!voiceEnabled) tts.stop()
+                        if (!voiceEnabled) {
+                            tts?.stop()
+                            speakingMessageId = null
+                        }
                     },
                     modifier = Modifier.testTag("ai_tts_toggle")
                 ) {
                     Icon(
                         imageVector = if (voiceEnabled) Icons.Filled.VolumeUp else Icons.Filled.VolumeOff,
-                        contentDescription = "Aktifkan suara jawaban AI",
+                        contentDescription = if (voiceEnabled) {
+                            "Matikan suara manusia Indonesia"
+                        } else {
+                            "Aktifkan suara manusia Indonesia"
+                        },
                         tint = if (voiceEnabled) SignalCyan else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
@@ -205,7 +354,7 @@ fun AiAssistantSheet(
 
             Spacer(Modifier.height(8.dp))
 
-            // 3 Mode Chips: Chat AI | Berita Gempa | Evakuasi Terdekat
+            // 3 Mode Chips: Suara AI Indonesia | Info BMKG/USGS | Evakuasi Terdekat
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -215,15 +364,15 @@ fun AiAssistantSheet(
                 FilterChip(
                     selected = selectedTab == 0,
                     onClick = { selectedTab = 0 },
-                    leadingIcon = { Icon(Icons.Filled.SmartToy, null, Modifier.size(16.dp)) },
-                    label = { Text("Tanya AI & Jarvis") },
+                    leadingIcon = { Icon(Icons.Filled.RecordVoiceOver, null, Modifier.size(16.dp)) },
+                    label = { Text("Suara AI Indonesia") },
                     modifier = Modifier.testTag("ai_tab_chat")
                 )
                 FilterChip(
                     selected = selectedTab == 1,
                     onClick = { selectedTab = 1 },
                     leadingIcon = { Icon(Icons.Filled.Newspaper, null, Modifier.size(16.dp)) },
-                    label = { Text("Berita Gempa (${recentQuakes.size})") },
+                    label = { Text("Info BMKG/USGS (${recentQuakes.size})") },
                     modifier = Modifier.testTag("ai_tab_news")
                 )
                 FilterChip(
@@ -250,24 +399,24 @@ fun AiAssistantSheet(
                     ) {
                         AssistChip(
                             onClick = {
-                                onSendMessage("Berikan panduan lengkap membuat Jarvis dengan Python di Medium menggunakan pyttsx3 untuk mengubah teks menjadi suara manusia serta peningkatan ke API tingkat lanjut.")
+                                onSendMessage("Berikan saran akurat langkah penyelamatan diri yang benar saat gempa bumi terjadi agar selamat di dalam rumah maupun di luar ruangan.")
                             },
-                            label = { Text("Panduan Jarvis Python (pyttsx3)") },
-                            modifier = Modifier.testTag("prompt_jarvis_pyttsx3")
+                            label = { Text("Cara Selamat Saat Gempa") },
+                            modifier = Modifier.testTag("prompt_safety_steps")
                         )
                         AssistChip(
                             onClick = {
-                                onSendMessage("Ringkas berita gempa terkini dari BMKG/USGS dan jelaskan apakah berdampak pada Sesar Tarakan atau tsunami.")
+                                onSendMessage("Sebutkan rute dan titik evakuasi dataran tinggi yang paling aman dan terdekat dari posisi saya di Tarakan saat ini.")
                             },
-                            label = { Text("Ringkas Berita Gempa") },
-                            modifier = Modifier.testTag("prompt_quake_news")
-                        )
-                        AssistChip(
-                            onClick = {
-                                onSendMessage("Sebutkan wilayah evakuasi terdekat dan rute aman dari posisi saya di Tarakan saat ini.")
-                            },
-                            label = { Text("Rute Evakuasi Terdekat") },
+                            label = { Text("Rute Evakuasi Aman") },
                             modifier = Modifier.testTag("prompt_evac_route")
+                        )
+                        AssistChip(
+                            onClick = {
+                                onSendMessage("Jelaskan laporan gempa bumi terkini BMKG dan USGS di sekitar Sesar Tarakan serta potensi tsunami bagi warga pesisir.")
+                            },
+                            label = { Text("Kondisi Gempa & Tsunami") },
+                            modifier = Modifier.testTag("prompt_bmkg_usgs_info")
                         )
                     }
 
@@ -283,10 +432,17 @@ fun AiAssistantSheet(
                         contentPadding = PaddingValues(vertical = 6.dp)
                     ) {
                         items(aiState.messages, key = { it.id }) { msg ->
+                            val isSpeakingThis = speakingMessageId == msg.id
                             ChatBubble(
                                 message = msg,
-                                onSpeak = {
-                                    tts.speak(msg.text, TextToSpeech.QUEUE_FLUSH, null, msg.id)
+                                isSpeaking = isSpeakingThis,
+                                onToggleSpeak = {
+                                    if (isSpeakingThis) {
+                                        tts?.stop()
+                                        speakingMessageId = null
+                                    } else {
+                                        speakIndonesian(msg.id, msg.text)
+                                    }
                                 }
                             )
                         }
@@ -309,7 +465,7 @@ fun AiAssistantSheet(
                                                 strokeWidth = 2.dp
                                             )
                                             Text(
-                                                text = "TarakanBot sedang menyusun jawaban...",
+                                                text = "TarakanBot AI sedang menyiapkan jawaban...",
                                                 style = MaterialTheme.typography.bodyMedium,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
@@ -344,16 +500,6 @@ fun AiAssistantSheet(
                         }
                     }
 
-                    // Auto speak completed reply if voiceEnabled
-                    LaunchedEffect(aiState.messages.size) {
-                        if (voiceEnabled) {
-                            val last = aiState.messages.lastOrNull()
-                            if (last != null && !last.isUser) {
-                                tts.speak(last.text.take(600), TextToSpeech.QUEUE_FLUSH, null, last.id)
-                            }
-                        }
-                    }
-
                     // Input Row
                     Row(
                         modifier = Modifier
@@ -365,7 +511,7 @@ fun AiAssistantSheet(
                         OutlinedTextField(
                             value = inputText,
                             onValueChange = { inputText = it },
-                            placeholder = { Text("Tanya Jarvis Python, pyttsx3, atau gempa...") },
+                            placeholder = { Text("Tanya gempa bumi, rute evakuasi aman, atau cara selamat...") },
                             maxLines = 3,
                             modifier = Modifier
                                 .weight(1f)
@@ -394,7 +540,7 @@ fun AiAssistantSheet(
                 }
 
                 1 -> {
-                    // Berita Gempa Terkini Tab
+                    // Laporan Terkini BMKG & USGS Tab
                     LazyColumn(
                         modifier = Modifier
                             .weight(1f)
@@ -406,23 +552,23 @@ fun AiAssistantSheet(
                             OutlinedButton(
                                 onClick = {
                                     selectedTab = 0
-                                    onSendMessage("Buatkan ringkasan berita gempa terbaru hari ini dari BMKG dan USGS, serta analisis risikonya bagi masyarakat Tarakan & Kalimantan Utara.")
+                                    onSendMessage("Buatkan ringkasan laporan terbaru hari ini dari BMKG dan USGS, serta analisis risikonya bagi masyarakat Tarakan dan Kalimantan Utara.")
                                 },
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(48.dp)
                                     .testTag("ai_analyze_news_button")
                             ) {
-                                Icon(Icons.Filled.SmartToy, null, Modifier.size(18.dp))
+                                Icon(Icons.Filled.RecordVoiceOver, null, Modifier.size(18.dp))
                                 Spacer(Modifier.width(8.dp))
-                                Text("Minta AI Analisis Berita Gempa Terkini")
+                                Text("Minta AI Bacakan Analisis Laporan Terkini")
                             }
                         }
 
                         if (recentQuakes.isEmpty()) {
                             item {
                                 Text(
-                                    text = "Belum ada berita gempa termuat. Segarkan tab Info Gempa untuk menarik feed terbaru BMKG & USGS.",
+                                    text = "Belum ada laporan termuat. Segarkan tab Info Gempa untuk menarik feed terbaru BMKG & USGS.",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(12.dp)
@@ -515,7 +661,8 @@ fun AiAssistantSheet(
 @Composable
 private fun ChatBubble(
     message: AiChatMessage,
-    onSpeak: () -> Unit
+    isSpeaking: Boolean,
+    onToggleSpeak: () -> Unit
 ) {
     val align = if (message.isUser) Alignment.End else Alignment.Start
     val bgColor = if (message.isUser) {
@@ -540,20 +687,24 @@ private fun ChatBubble(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = if (message.isUser) "Anda" else "TarakanBot AI",
+                        text = if (message.isUser) "Anda" else "TarakanBot AI • Suara Indonesia",
                         style = MaterialTheme.typography.labelSmall,
                         color = if (message.isUser) SignalCyan else SafeEmerald
                     )
                     if (!message.isUser) {
                         IconButton(
-                            onClick = onSpeak,
-                            modifier = Modifier.size(28.dp)
+                            onClick = onToggleSpeak,
+                            modifier = Modifier.size(32.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.VolumeUp,
-                                contentDescription = "Bacakan jawaban AI",
-                                tint = SignalCyan,
-                                modifier = Modifier.size(16.dp)
+                                imageVector = if (isSpeaking) Icons.Filled.Stop else Icons.Filled.VolumeUp,
+                                contentDescription = if (isSpeaking) {
+                                    "Hentikan suara AI"
+                                } else {
+                                    "Bacakan jawaban dengan suara manusia Indonesia"
+                                },
+                                tint = if (isSpeaking) AmberAlert else SignalCyan,
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }
@@ -567,6 +718,49 @@ private fun ChatBubble(
             }
         }
     }
+}
+
+private fun sanitizeForIndonesianHumanSpeech(raw: String): String {
+    return raw
+        .replace(Regex("[*`_~#>]+"), " ")
+        .replace("•", ", ")
+        .replace(Regex("\\bBMKG\\b"), "B M K G")
+        .replace(Regex("\\bUSGS\\b"), "U S G S")
+        .replace(Regex("\\bWITA\\b"), "WITA")
+        .replace(Regex("\\bmdpl\\b", RegexOption.IGNORE_CASE), "meter di atas permukaan laut")
+        .replace(Regex("\\bkm\\b", RegexOption.IGNORE_CASE), "kilometer")
+        .replace(Regex("\\n+"), ". ")
+        .replace(Regex("\\s{2,}"), " ")
+        .trim()
+}
+
+private fun splitForSmoothSpeech(text: String, maxChunkChars: Int = 550): List<String> {
+    val clipped = text.take(3200)
+    if (clipped.length <= maxChunkChars) return listOf(clipped)
+    val sentences = clipped.split(Regex("(?<=[.!?])\\s+"))
+    val chunks = mutableListOf<String>()
+    val current = StringBuilder()
+    for (sentence in sentences) {
+        if (sentence.isBlank()) continue
+        if (current.isNotEmpty() && current.length + sentence.length + 1 > maxChunkChars) {
+            chunks += current.toString().trim()
+            current.clear()
+        }
+        if (sentence.length > maxChunkChars) {
+            sentence.chunked(maxChunkChars).forEach { part ->
+                if (current.isNotEmpty()) {
+                    chunks += current.toString().trim()
+                    current.clear()
+                }
+                chunks += part.trim()
+            }
+        } else {
+            if (current.isNotEmpty()) current.append(' ')
+            current.append(sentence)
+        }
+    }
+    if (current.isNotEmpty()) chunks += current.toString().trim()
+    return chunks.ifEmpty { listOf(clipped.take(maxChunkChars)) }
 }
 
 @Composable
@@ -633,9 +827,9 @@ private fun EvacuationZoneCard(
                     onClick = onAskAiRoute,
                     modifier = Modifier.weight(1f).height(48.dp)
                 ) {
-                    Icon(Icons.Filled.SmartToy, null, Modifier.size(16.dp))
+                    Icon(Icons.Filled.RecordVoiceOver, null, Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Panduan AI")
+                    Text("Panduan Suara AI")
                 }
             }
         }

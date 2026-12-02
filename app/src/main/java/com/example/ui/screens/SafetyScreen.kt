@@ -52,8 +52,12 @@ fun SafetyScreen(
     settings: SensorSettings,
     sosTorchActive: Boolean,
     hasFlashlight: Boolean,
+    isDndBypassGranted: Boolean,
     onToggleSosTorch: () -> Unit,
     onTestAlarm: () -> Unit,
+    onAlarmMasterToggle: (Boolean) -> Unit,
+    onBmkgAutoAlarmToggle: (Boolean) -> Unit,
+    onOpenDndSettings: () -> Unit,
     onSirenToggle: (Boolean) -> Unit,
     onTorchToggle: (Boolean) -> Unit,
     onVibrationToggle: (Boolean) -> Unit,
@@ -186,8 +190,22 @@ fun SafetyScreen(
                     )
 
                     SettingToggleRow(
-                        title = "Sirene Audio Darurat",
-                        subtitle = "Bunyikan sirene saat getaran melewati ambang STA/LTA",
+                        title = "Mode Alarm Semua Skala (≤2,5 – ≥8,0)",
+                        subtitle = "Aktifkan/matikan seluruh mode alarm gempa secara manual",
+                        checked = settings.alarmMasterEnabled,
+                        onCheckedChange = onAlarmMasterToggle,
+                        tag = "switch_alarm_master"
+                    )
+                    SettingToggleRow(
+                        title = "Hubungkan Alarm ke BMKG & Tsunami",
+                        subtitle = "Bunyikan alarm gempa & tsunami otomatis saat BMKG mendeteksi kejadian baru",
+                        checked = settings.bmkgAutoAlarmEnabled,
+                        onCheckedChange = onBmkgAutoAlarmToggle,
+                        tag = "switch_bmkg_auto_alarm"
+                    )
+                    SettingToggleRow(
+                        title = "Sirene Audio Darurat (Bypass Senyap/DND)",
+                        subtitle = "Putar sirene lewat kanal ALARM meski ponsel dalam mode senyap",
                         checked = settings.sirenEnabled,
                         onCheckedChange = onSirenToggle,
                         tag = "switch_siren"
@@ -201,7 +219,7 @@ fun SafetyScreen(
                     )
                     SettingToggleRow(
                         title = "Getaran Haptik SOS",
-                        subtitle = "Pola getar darurat terus-menerus",
+                        subtitle = "Pola getar darurat terus-menerus menembus mode senyap",
                         checked = settings.vibrationEnabled,
                         onCheckedChange = onVibrationToggle,
                         tag = "switch_vibration"
@@ -213,6 +231,22 @@ fun SafetyScreen(
                         onCheckedChange = onDarkThemeToggle,
                         tag = "switch_dark_theme"
                     )
+
+                    OutlinedButton(
+                        onClick = onOpenDndSettings,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("dnd_policy_button")
+                    ) {
+                        Text(
+                            text = if (isDndBypassGranted) {
+                                "Izin Bypass Jangan Ganggu (DND): AKTIF"
+                            } else {
+                                "Izinkan Bypass Total Mode Jangan Ganggu (DND)"
+                            }
+                        )
+                    }
 
                     Spacer(Modifier.height(4.dp))
                     Text(

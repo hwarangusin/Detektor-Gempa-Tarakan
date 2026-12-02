@@ -17,8 +17,8 @@ Repositori resmi: [`hwarangusin/Detektor-Gempa-Tarakan`](https://github.com/hwar
    - Peta interaktif segmen **Sesar Tarakan** (Pulau Tarakan, Pulau Bunyu, Laut Sulawesi) serta visualisasi blok kerak bumi **3D** yang dapat diputar untuk memahami titik **Hiposentrum** (kedalaman fokus) dan **Episentrum** (proyeksi permukaan).
 4. **Integrasi Data Resmi BMKG & USGS (Waktu WITA)**
    - Menampilkan gempa terbaru (`autogempa`, `gempadirasakan`, `gempaterkini`) beserta *ShakeMap* BMKG dan gempa mikro radius Tarakan dari USGS GeoJSON API.
-5. **Asisten Robot AI (TarakanBot) + TTS**
-   - Asisten AI berbasis Gemini (Firebase AI Logic + App Check) dengan akses cepat ke **Berita Gempa Terkini**, **Wilayah Evakuasi Terdekat di Tarakan**, serta panduan membuat asisten **Jarvis dengan Python (`pyttsx3` & API lanjutan gaya artikel Medium)**.
+5. **TarakanBot AI (Suara Manusia Indonesia)**
+   - Asisten suara AI berbasis Gemini (Firebase AI Logic + App Check) dengan pelafalan **Suara Manusia Indonesia**, akses cepat ke **Info BMKG/USGS Terkini**, dan panduan **Wilayah Evakuasi Terdekat di Tarakan**.
 
 ## Build APK Otomatis (GitHub Actions)
 Repositori ini dilengkapi workflow `.github/workflows/android-apk.yml` yang otomatis menjalankan unit test dan membangun `TarakanQuake-debug.apk` setiap kali ada *push* ke `main`/`master` atau *tag* rilis (`v*`). Unduh APK langsung dari tab **Actions → TarakanQuake-APK** atau menu **Releases**.

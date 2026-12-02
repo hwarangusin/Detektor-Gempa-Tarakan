@@ -4,8 +4,9 @@
 
     <!-- Navigation -->
     <string name="nav_monitor">Monitor</string>
-    <string name="nav_radar">Radar Sesar</string>
-    <string name="nav_feed">Info Gempa</string>
+    <string name="nav_radar">Radar</string>
+    <string name="nav_weather">Cuaca</string>
+    <string name="nav_feed">Gempa</string>
     <string name="nav_safety">Siaga</string>
 
     <!-- Status & Zone -->

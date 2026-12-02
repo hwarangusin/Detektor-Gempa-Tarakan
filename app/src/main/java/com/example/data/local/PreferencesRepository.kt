@@ -53,7 +53,10 @@ data class SensorSettings(
     val torchStrobeEnabled: Boolean = true,
     val vibrationEnabled: Boolean = true,
     val tarakanRadiusKm: Double = 150.0,
-    val darkThemeEnabled: Boolean = true
+    val darkThemeEnabled: Boolean = true,
+    val alarmMasterEnabled: Boolean = true,
+    val bmkgAutoAlarmEnabled: Boolean = true,
+    val lastAcknowledgedQuakeId: String = ""
 )
 
 class PreferencesRepository(private val context: Context) {
@@ -65,6 +68,9 @@ class PreferencesRepository(private val context: Context) {
         val VIBRATION_ENABLED = booleanPreferencesKey("vibration_enabled")
         val TARAKAN_RADIUS_KM = doublePreferencesKey("tarakan_radius_km")
         val DARK_THEME = booleanPreferencesKey("dark_theme_enabled")
+        val ALARM_MASTER_ENABLED = booleanPreferencesKey("alarm_master_enabled")
+        val BMKG_AUTO_ALARM_ENABLED = booleanPreferencesKey("bmkg_auto_alarm_enabled")
+        val LAST_ACK_QUAKE_ID = stringPreferencesKey("last_acknowledged_quake_id")
     }
 
     val settingsFlow: Flow<SensorSettings> = context.seismicDataStore.data.map { prefs ->
@@ -79,7 +85,10 @@ class PreferencesRepository(private val context: Context) {
             torchStrobeEnabled = prefs[Keys.TORCH_ENABLED] ?: true,
             vibrationEnabled = prefs[Keys.VIBRATION_ENABLED] ?: true,
             tarakanRadiusKm = prefs[Keys.TARAKAN_RADIUS_KM] ?: 150.0,
-            darkThemeEnabled = prefs[Keys.DARK_THEME] ?: true
+            darkThemeEnabled = prefs[Keys.DARK_THEME] ?: true,
+            alarmMasterEnabled = prefs[Keys.ALARM_MASTER_ENABLED] ?: true,
+            bmkgAutoAlarmEnabled = prefs[Keys.BMKG_AUTO_ALARM_ENABLED] ?: true,
+            lastAcknowledgedQuakeId = prefs[Keys.LAST_ACK_QUAKE_ID] ?: ""
         )
     }
 
@@ -109,5 +118,17 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setDarkThemeEnabled(enabled: Boolean) {
         context.seismicDataStore.edit { it[Keys.DARK_THEME] = enabled }
+    }
+
+    suspend fun setAlarmMasterEnabled(enabled: Boolean) {
+        context.seismicDataStore.edit { it[Keys.ALARM_MASTER_ENABLED] = enabled }
+    }
+
+    suspend fun setBmkgAutoAlarmEnabled(enabled: Boolean) {
+        context.seismicDataStore.edit { it[Keys.BMKG_AUTO_ALARM_ENABLED] = enabled }
+    }
+
+    suspend fun setLastAcknowledgedQuakeId(eventId: String) {
+        context.seismicDataStore.edit { it[Keys.LAST_ACK_QUAKE_ID] = eventId }
     }
 }

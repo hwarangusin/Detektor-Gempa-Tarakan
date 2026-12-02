@@ -61,6 +61,7 @@ import com.example.data.local.SensitivityProfile
 import com.example.data.local.SensorSettings
 import com.example.data.local.TremorLogEntity
 import com.example.domain.GeoPoint
+import com.example.domain.MagnitudeScaleTier
 import com.example.domain.TarakanFaultGeo
 import com.example.sensor.MonitorStatus
 import com.example.sensor.SeismographTelemetry
@@ -84,6 +85,8 @@ fun MonitorScreen(
     onToggleMonitoring: () -> Unit,
     onStartCalibration: () -> Unit,
     onTestAlarm: () -> Unit,
+    onToggleAlarmMaster: () -> Unit,
+    onTestMagnitudeScale: (Double) -> Unit,
     onTriggerTsunamiAlarm: (String) -> Unit,
     onSelectSensitivity: (SensitivityProfile) -> Unit,
     onMarkLogFalsePositive: (Long, Boolean) -> Unit,
@@ -370,6 +373,136 @@ fun MonitorScreen(
                         )
                         Spacer(Modifier.width(6.dp))
                         Text("Uji Alarm", style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+            }
+        }
+
+        // Unified BMKG + Sensor + Tsunami 6-Tier Magnitude Alarm Matrix
+        item {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 680.dp)
+                    .testTag("magnitude_alarm_matrix_card"),
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(
+                    1.dp,
+                    if (settings.alarmMasterEnabled) SafeEmerald.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outline
+                )
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Alarm Gempa Terhubung BMKG & Tsunami",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            Text(
+                                text = "Aktif menembus mode senyap/DND • Matikan manual via tombol",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SignalCyan
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (settings.alarmMasterEnabled) SafeEmerald.copy(alpha = 0.18f) else CrimsonSiren.copy(alpha = 0.18f)
+                        ) {
+                            Text(
+                                text = if (settings.alarmMasterEnabled) "ON" else "OFF",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = if (settings.alarmMasterEnabled) SafeEmerald else CrimsonSiren,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+
+                    Button(
+                        onClick = onToggleAlarmMaster,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (settings.alarmMasterEnabled) CrimsonSiren else SafeEmerald,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("master_alarm_toggle_button")
+                    ) {
+                        Text(
+                            text = if (settings.alarmMasterEnabled) {
+                                "MATIKAN MODE ALARM MANUAL (SET OFF)"
+                            } else {
+                                "AKTIFKAN MODE ALARM SEMUA SKALA (SET ON)"
+                            },
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
+
+                    Text(
+                        text = if (settings.bmkgAutoAlarmEnabled) {
+                            "Status Koneksi: Detektor BMKG TEWS • Seismograf STA/LTA • Alarm Tsunami Aktif"
+                        } else {
+                            "Status Koneksi: Seismograf STA/LTA Aktif (Sinkronisasi Alarm BMKG Dimatikan)"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        MagnitudeScaleTier.entries.forEach { tier ->
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "${tier.rangeLabel} (${tier.severityLabel})",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = SignalCyan
+                                        )
+                                        Text(
+                                            text = tier.description,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = if (settings.alarmMasterEnabled) SafeEmerald.copy(alpha = 0.2f) else CrimsonSiren.copy(alpha = 0.2f)
+                                    ) {
+                                        Text(
+                                            text = if (settings.alarmMasterEnabled) "ON" else "OFF",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = if (settings.alarmMasterEnabled) SafeEmerald else CrimsonSiren,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                    TextButton(
+                                        onClick = { onTestMagnitudeScale(tier.sampleTestMagnitude) },
+                                        modifier = Modifier.testTag("test_scale_${tier.name.lowercase()}")
+                                    ) {
+                                        Text("Uji")
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

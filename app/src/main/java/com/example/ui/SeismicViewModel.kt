@@ -1,9 +1,13 @@
 package com.example.ui
 
 import android.app.Application
+import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.SeismicRepository
+import com.example.data.TarakanWeatherRepository
+import com.example.data.WeatherUiState
+import com.example.data.WindyWeatherLayer
 import com.example.data.local.PreferencesRepository
 import com.example.data.local.QuakeEventEntity
 import com.example.data.local.SeismicDatabase
@@ -13,6 +17,8 @@ import com.example.data.local.TremorLogEntity
 import com.example.data.remote.AiAssistantRepository
 import com.example.data.remote.AiStreamEvent
 import com.example.domain.GeoPoint
+import com.example.domain.MagnitudeAlarmClassifier
+import com.example.domain.MagnitudeScaleTier
 import com.example.domain.TarakanFaultGeo
 import com.example.sensor.EmergencyAlertController
 import com.example.sensor.LocationHelper
@@ -20,13 +26,16 @@ import com.example.sensor.MonitorStatus
 import com.example.sensor.SeismicSensorEngine
 import com.example.sensor.SeismographTelemetry
 import com.example.sensor.SensorEngineEvent
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 enum class QuakeFeedFilter(val label: String) {
     ALL("Semua"),
@@ -45,6 +54,11 @@ data class AlertOverlayState(
     val isTestAlarm: Boolean,
     val isTsunamiAlert: Boolean = false,
     val tsunamiZoneLabel: String = "Pesisir Tarakan & Pulau Bunyu",
+    val triggerSourceLabel: String = "Seismograf STA/LTA",
+    val regionLabel: String = "Zona Sesar Tarakan",
+    val detectedMagnitude: Double? = null,
+    val scaleTier: MagnitudeScaleTier? = null,
+    val eventId: String? = null,
     val startedAtMillis: Long,
     val peakPgaMps2: Float,
     val peakStaLta: Float,
@@ -63,7 +77,7 @@ data class AiUiState(
         AiChatMessage(
             id = "welcome_tarakanbot",
             isUser = false,
-            text = "Halo! Saya TarakanBot. Ketuk chip cepat di atas atau tanyakan panduan membuat asisten Jarvis dengan Python (pyttsx3 / tutorial Medium), berita gempa terkini BMKG & USGS, maupun lokasi evakuasi terdekat di Tarakan."
+            text = "Halo! Saya TarakanBot AI khusus keselamatan gempa bumi dan evakuasi di Tarakan. Ajukan pertanyaan seputar kondisi gempa, rute evakuasi aman, atau langkah penyelamatan diri—jawaban akan langsung dibacakan otomatis dengan suara Bahasa Indonesia."
         )
     ),
     val isLoading: Boolean = false,
@@ -74,6 +88,7 @@ data class AiUiState(
 class SeismicViewModel(application: Application) : AndroidViewModel(application) {
     private val database = SeismicDatabase.getInstance(application)
     private val repository = SeismicRepository(database.seismicDao())
+    private val weatherRepository = TarakanWeatherRepository()
     private val aiRepository = AiAssistantRepository()
     private val prefsRepo = PreferencesRepository(application)
     private val sensorEngine = SeismicSensorEngine(application)
@@ -138,6 +153,9 @@ class SeismicViewModel(application: Application) : AndroidViewModel(application)
     private val _feedSyncState = MutableStateFlow(FeedSyncUiState())
     val feedSyncState: StateFlow<FeedSyncUiState> = _feedSyncState.asStateFlow()
 
+    private val _weatherUiState = MutableStateFlow(WeatherUiState())
+    val weatherUiState: StateFlow<WeatherUiState> = _weatherUiState.asStateFlow()
+
     private val _userLocation = MutableStateFlow(TarakanFaultGeo.TARAKAN_CENTER)
     val userLocation: StateFlow<GeoPoint> = _userLocation.asStateFlow()
 
@@ -160,6 +178,11 @@ class SeismicViewModel(application: Application) : AndroidViewModel(application)
     val aiUiState: StateFlow<AiUiState> = _aiUiState.asStateFlow()
 
     val hasFlashlight: Boolean = alertController.hasFlashlight()
+    val isDndBypassGranted: Boolean get() = alertController.isDndBypassGranted()
+    val isDeviceInSilentOrDnd: Boolean get() = alertController.isDeviceInSilentOrDnd()
+
+    private var bmkgBaselineSeeded = false
+    private val seenQuakeIds = mutableSetOf<String>()
 
     init {
         refreshUserLocation()
@@ -180,8 +203,23 @@ class SeismicViewModel(application: Application) : AndroidViewModel(application)
                     SensorEngineEvent.TremorAlertTriggered -> {
                         val t = telemetry.value
                         val s = settings.value
+                        if (!s.alarmMasterEnabled) return@collect
+
+                        val estMag = MagnitudeAlarmClassifier.estimateEquivalentMagnitudeFromPga(t.currentPgaMps2)
+                        val tier = MagnitudeAlarmClassifier.classifyMagnitude(estMag)
+                        val tsunamiLinked = s.bmkgAutoAlarmEnabled && estMag >= 6.5
+
                         _alertOverlay.value = AlertOverlayState(
                             isTestAlarm = false,
+                            isTsunamiAlert = tsunamiLinked,
+                            triggerSourceLabel = if (tsunamiLinked) {
+                                "Seismograf STA/LTA + Detektor Tsunami"
+                            } else {
+                                "Seismograf STA/LTA Tarakan"
+                            },
+                            regionLabel = "Getaran Lokal Sesar Tarakan",
+                            detectedMagnitude = estMag,
+                            scaleTier = tier,
                             startedAtMillis = System.currentTimeMillis(),
                             peakPgaMps2 = t.currentPgaMps2,
                             peakStaLta = t.staLtaRatio,
@@ -190,7 +228,14 @@ class SeismicViewModel(application: Application) : AndroidViewModel(application)
                         alertController.startEmergencyAlarm(
                             enableSiren = s.sirenEnabled,
                             enableTorchStrobe = s.torchStrobeEnabled,
-                            enableVibration = s.vibrationEnabled
+                            enableVibration = s.vibrationEnabled,
+                            isTsunamiMode = tsunamiLinked,
+                            alertTitle = if (tsunamiLinked) {
+                                "DARURAT GEMPA & TSUNAMI TARAKAN!"
+                            } else {
+                                "GUNCANGAN TERDETEKSI • Skala ${tier.rangeLabel}"
+                            },
+                            alertBody = "Est. M ${String.format(Locale.US, "%.1f", estMag)} (${tier.severityLabel}): ${tier.description}"
                         )
                     }
                     is SensorEngineEvent.TremorCompleted -> {
@@ -206,11 +251,16 @@ class SeismicViewModel(application: Application) : AndroidViewModel(application)
                                 isFalsePositive = false
                             )
                         )
+                        val updatedPga = maxOf(_alertOverlay.value?.peakPgaMps2 ?: 0f, det.peakPgaMps2)
+                        val updatedMag = MagnitudeAlarmClassifier.estimateEquivalentMagnitudeFromPga(updatedPga)
+                        val updatedTier = MagnitudeAlarmClassifier.classifyMagnitude(updatedMag)
                         _alertOverlay.value = _alertOverlay.value?.copy(
                             activeLogId = insertedId,
-                            peakPgaMps2 = maxOf(_alertOverlay.value?.peakPgaMps2 ?: 0f, det.peakPgaMps2),
+                            peakPgaMps2 = updatedPga,
                             peakStaLta = maxOf(_alertOverlay.value?.peakStaLta ?: 0f, det.peakStaLta),
-                            estimatedMmiRoman = det.estimatedMmiRoman
+                            estimatedMmiRoman = det.estimatedMmiRoman,
+                            detectedMagnitude = _alertOverlay.value?.detectedMagnitude ?: updatedMag,
+                            scaleTier = _alertOverlay.value?.scaleTier ?: updatedTier
                         )
                     }
                 }
@@ -222,19 +272,41 @@ class SeismicViewModel(application: Application) : AndroidViewModel(application)
             telemetry.collect { t ->
                 val status = t.status
                 val currentOverlay = _alertOverlay.value
-                if (status is MonitorStatus.AlertTriggered && currentOverlay != null && !currentOverlay.isTestAlarm) {
+                if (status is MonitorStatus.AlertTriggered &&
+                    currentOverlay != null &&
+                    !currentOverlay.isTestAlarm &&
+                    currentOverlay.eventId == null
+                ) {
+                    val maxPga = maxOf(currentOverlay.peakPgaMps2, status.peakPgaMps2)
+                    val estMag = MagnitudeAlarmClassifier.estimateEquivalentMagnitudeFromPga(maxPga)
                     _alertOverlay.value = currentOverlay.copy(
-                        peakPgaMps2 = maxOf(currentOverlay.peakPgaMps2, status.peakPgaMps2),
+                        peakPgaMps2 = maxPga,
                         peakStaLta = maxOf(currentOverlay.peakStaLta, status.peakStaLta),
-                        estimatedMmiRoman = TarakanFaultGeo.estimateMmiFromPga(
-                            maxOf(currentOverlay.peakPgaMps2, status.peakPgaMps2)
-                        ).roman
+                        estimatedMmiRoman = TarakanFaultGeo.estimateMmiFromPga(maxPga).roman,
+                        detectedMagnitude = estMag,
+                        scaleTier = MagnitudeAlarmClassifier.classifyMagnitude(estMag)
                     )
                 }
             }
         }
 
-        refreshQuakeFeeds()
+        // Pemantauan otomatis BMKG TEWS & USGS Tarakan terhubung langsung ke alarm (tiap 30 detik)
+        viewModelScope.launch {
+            refreshQuakeFeeds()
+            while (isActive) {
+                delay(30_000L)
+                refreshQuakeFeeds()
+            }
+        }
+
+        // Pemantauan cuaca & gelombang khusus Kota Tarakan terhubung ke Windy.com (tiap 5 menit)
+        viewModelScope.launch {
+            refreshTarakanWeather()
+            while (isActive) {
+                delay(5 * 60_000L)
+                refreshTarakanWeather()
+            }
+        }
     }
 
     fun toggleMonitoring() {
@@ -252,20 +324,55 @@ class SeismicViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun triggerTestAlarm() {
+        triggerTestBmkgScaleAlarm(magnitude = 5.8)
+    }
+
+    fun triggerTestBmkgScaleAlarm(magnitude: Double) {
         val s = settings.value
+        val tier = MagnitudeAlarmClassifier.classifyMagnitude(magnitude)
+        val tsunamiTriggered = magnitude >= 6.5
         _alertOverlay.value = AlertOverlayState(
             isTestAlarm = true,
-            isTsunamiAlert = false,
+            isTsunamiAlert = tsunamiTriggered,
+            triggerSourceLabel = if (tsunamiTriggered) {
+                "SIMULASI BMKG + TSUNAMI (${tier.rangeLabel})"
+            } else {
+                "SIMULASI DETEKTOR BMKG (${tier.rangeLabel})"
+            },
+            regionLabel = "Zona Sesar Tarakan • Kalimantan Utara",
+            detectedMagnitude = magnitude,
+            scaleTier = tier,
+            tsunamiZoneLabel = if (tsunamiTriggered) {
+                "Pantai Amal, Lingkas Ujung, Selumit, Juata Laut & Pulau Bunyu"
+            } else {
+                ""
+            },
             startedAtMillis = System.currentTimeMillis(),
-            peakPgaMps2 = 0.42f,
+            peakPgaMps2 = when (tier) {
+                MagnitudeScaleTier.MICRO_UNFELT -> 0.04f
+                MagnitudeScaleTier.MINOR_FELT -> 0.22f
+                MagnitudeScaleTier.MODERATE_DAMAGE -> 0.55f
+                MagnitudeScaleTier.STRONG_POPULATED -> 1.15f
+                MagnitudeScaleTier.MAJOR_SERIOUS -> 2.25f
+                MagnitudeScaleTier.GREAT_DESTRUCTIVE -> 3.80f
+            },
             peakStaLta = 6.8f,
-            estimatedMmiRoman = "V"
+            estimatedMmiRoman = when (tier) {
+                MagnitudeScaleTier.MICRO_UNFELT -> "I–II"
+                MagnitudeScaleTier.MINOR_FELT -> "IV"
+                MagnitudeScaleTier.MODERATE_DAMAGE -> "V"
+                MagnitudeScaleTier.STRONG_POPULATED -> "VI–VII"
+                MagnitudeScaleTier.MAJOR_SERIOUS -> "VIII"
+                MagnitudeScaleTier.GREAT_DESTRUCTIVE -> "IX+"
+            }
         )
         alertController.startEmergencyAlarm(
             enableSiren = s.sirenEnabled,
             enableTorchStrobe = s.torchStrobeEnabled,
             enableVibration = s.vibrationEnabled,
-            isTsunamiMode = false
+            isTsunamiMode = tsunamiTriggered,
+            alertTitle = "UJI ALARM SKALA ${tier.rangeLabel} (M ${String.format(Locale.US, "%.1f", magnitude)})",
+            alertBody = tier.description
         )
     }
 
@@ -274,20 +381,27 @@ class SeismicViewModel(application: Application) : AndroidViewModel(application)
         isTest: Boolean = true
     ) {
         val s = settings.value
+        val tier = MagnitudeAlarmClassifier.classifyMagnitude(7.2)
         _alertOverlay.value = AlertOverlayState(
             isTestAlarm = isTest,
             isTsunamiAlert = true,
+            triggerSourceLabel = "DETEKTOR GEMPA + TSUNAMI PESISIR TARAKAN",
+            regionLabel = zoneLabel,
+            detectedMagnitude = 7.2,
+            scaleTier = tier,
             tsunamiZoneLabel = zoneLabel,
             startedAtMillis = System.currentTimeMillis(),
-            peakPgaMps2 = 0.85f,
+            peakPgaMps2 = 1.95f,
             peakStaLta = 8.4f,
-            estimatedMmiRoman = "VI+"
+            estimatedMmiRoman = "VII"
         )
         alertController.startEmergencyAlarm(
             enableSiren = s.sirenEnabled,
             enableTorchStrobe = s.torchStrobeEnabled,
             enableVibration = s.vibrationEnabled,
-            isTsunamiMode = true
+            isTsunamiMode = true,
+            alertTitle = "PERINGATAN TSUNAMI TARAKAN!",
+            alertBody = "Terhubung detektor gempa: segera evakuasi menjauhi $zoneLabel."
         )
     }
 
@@ -355,11 +469,21 @@ class SeismicViewModel(application: Application) : AndroidViewModel(application)
         val current = _alertOverlay.value
         alertController.stopEmergencyAlarm()
         _alertOverlay.value = null
+        if (current?.eventId != null) {
+            seenQuakeIds += current.eventId
+            viewModelScope.launch {
+                prefsRepo.setLastAcknowledgedQuakeId(current.eventId)
+            }
+        }
         if (markFalsePositive && current?.activeLogId != null) {
             viewModelScope.launch {
                 repository.markTremorFalsePositive(current.activeLogId, true)
             }
         }
+    }
+
+    fun openDndPolicySettings(context: Context) {
+        alertController.openDndPolicySettings(context)
     }
 
     fun markLogFalsePositive(id: Long, isFalsePositive: Boolean) {
@@ -398,12 +522,132 @@ class SeismicViewModel(application: Application) : AndroidViewModel(application)
                 referencePoint = _userLocation.value,
                 tarakanRadiusKm = settings.value.tarakanRadiusKm
             )
+            evaluateQuakeFeedForAlarm(result.freshEvents)
             _feedSyncState.value = FeedSyncUiState(
                 isLoading = false,
                 errorMessage = result.errorMessage,
                 lastSyncedMillis = System.currentTimeMillis()
             )
         }
+    }
+
+    fun refreshTarakanWeather() {
+        viewModelScope.launch {
+            _weatherUiState.value = _weatherUiState.value.copy(
+                isLoading = true,
+                errorMessage = null
+            )
+            val result = weatherRepository.fetchTarakanWeather()
+            result.onSuccess { snapshot ->
+                _weatherUiState.value = _weatherUiState.value.copy(
+                    isLoading = false,
+                    snapshot = snapshot,
+                    errorMessage = null,
+                    lastSyncedMillis = System.currentTimeMillis()
+                )
+            }.onFailure { err ->
+                _weatherUiState.value = _weatherUiState.value.copy(
+                    isLoading = false,
+                    errorMessage = err.localizedMessage ?: "Gagal memuat data cuaca Tarakan. Periksa koneksi internet."
+                )
+            }
+        }
+    }
+
+    fun selectWindyLayer(layer: WindyWeatherLayer) {
+        _weatherUiState.value = _weatherUiState.value.copy(selectedLayer = layer)
+    }
+
+    private fun evaluateQuakeFeedForAlarm(freshEvents: List<QuakeEventEntity>) {
+        if (freshEvents.isEmpty()) return
+        val s = settings.value
+        val now = System.currentTimeMillis()
+        val ackId = s.lastAcknowledgedQuakeId
+
+        val candidate = if (!bmkgBaselineSeeded) {
+            bmkgBaselineSeeded = true
+            // Saat pertama dibuka: picu jika ada gempa baru yang masih sangat segar (<= 15 menit terakhir)
+            freshEvents.firstOrNull { event ->
+                MagnitudeAlarmClassifier.shouldTriggerAlarmForEvent(
+                    event = event,
+                    alarmMasterEnabled = s.alarmMasterEnabled,
+                    bmkgAutoAlarmEnabled = s.bmkgAutoAlarmEnabled
+                ) &&
+                    event.id != ackId &&
+                    (now - event.occurredAtMillis) <= 15 * 60_000L
+            }
+        } else {
+            // Pada pemantauan berkala: picu untuk setiap gempa baru yang belum pernah dilihat/dimatikan
+            freshEvents.firstOrNull { event ->
+                MagnitudeAlarmClassifier.shouldTriggerAlarmForEvent(
+                    event = event,
+                    alarmMasterEnabled = s.alarmMasterEnabled,
+                    bmkgAutoAlarmEnabled = s.bmkgAutoAlarmEnabled
+                ) &&
+                    event.id !in seenQuakeIds &&
+                    event.id != ackId &&
+                    (now - event.occurredAtMillis) <= 2 * 60 * 60_000L
+            }
+        }
+
+        seenQuakeIds.addAll(freshEvents.map { it.id })
+
+        if (candidate != null) {
+            triggerQuakeFeedAlarm(candidate)
+        }
+    }
+
+    private fun triggerQuakeFeedAlarm(event: QuakeEventEntity) {
+        val s = settings.value
+        if (!s.alarmMasterEnabled || !s.bmkgAutoAlarmEnabled) return
+
+        val tier = MagnitudeAlarmClassifier.classifyMagnitude(event.magnitude)
+        val isTsunami = MagnitudeAlarmClassifier.isTsunamiTrigger(event)
+
+        _alertOverlay.value = AlertOverlayState(
+            isTestAlarm = false,
+            isTsunamiAlert = isTsunami,
+            triggerSourceLabel = if (isTsunami) {
+                "${event.source} DETEKTOR + PERINGATAN TSUNAMI"
+            } else {
+                "${event.source} DETEKTOR OTOMATIS"
+            },
+            regionLabel = event.region,
+            detectedMagnitude = event.magnitude,
+            scaleTier = tier,
+            eventId = event.id,
+            tsunamiZoneLabel = if (isTsunami) {
+                "Pantai Amal, Lingkas Ujung, Selumit, Juata Laut & Pulau Bunyu"
+            } else {
+                ""
+            },
+            startedAtMillis = System.currentTimeMillis(),
+            peakPgaMps2 = when (tier) {
+                MagnitudeScaleTier.MICRO_UNFELT -> 0.04f
+                MagnitudeScaleTier.MINOR_FELT -> 0.25f
+                MagnitudeScaleTier.MODERATE_DAMAGE -> 0.55f
+                MagnitudeScaleTier.STRONG_POPULATED -> 1.20f
+                MagnitudeScaleTier.MAJOR_SERIOUS -> 2.30f
+                MagnitudeScaleTier.GREAT_DESTRUCTIVE -> 3.90f
+            },
+            peakStaLta = 6.0f,
+            estimatedMmiRoman = TarakanFaultGeo.estimateMmiFromPga(
+                if (event.magnitude >= 6.0) 0.9f else 0.25f
+            ).roman
+        )
+
+        alertController.startEmergencyAlarm(
+            enableSiren = s.sirenEnabled,
+            enableTorchStrobe = s.torchStrobeEnabled,
+            enableVibration = s.vibrationEnabled,
+            isTsunamiMode = isTsunami,
+            alertTitle = if (isTsunami) {
+                "PERINGATAN TSUNAMI (${event.source}) M ${String.format(Locale.US, "%.1f", event.magnitude)}"
+            } else {
+                "GEMPA ${event.source} M ${String.format(Locale.US, "%.1f", event.magnitude)} • Skala ${tier.rangeLabel}"
+            },
+            alertBody = "${event.region} • ${tier.description}"
+        )
     }
 
     fun setFeedFilter(filter: QuakeFeedFilter) {
@@ -439,6 +683,17 @@ class SeismicViewModel(application: Application) : AndroidViewModel(application)
 
     fun setDarkThemeEnabled(enabled: Boolean) {
         viewModelScope.launch { prefsRepo.setDarkThemeEnabled(enabled) }
+    }
+
+    fun setAlarmMasterEnabled(enabled: Boolean) {
+        if (!enabled) {
+            dismissAlarm(markFalsePositive = false)
+        }
+        viewModelScope.launch { prefsRepo.setAlarmMasterEnabled(enabled) }
+    }
+
+    fun setBmkgAutoAlarmEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setBmkgAutoAlarmEnabled(enabled) }
     }
 
     override fun onCleared() {

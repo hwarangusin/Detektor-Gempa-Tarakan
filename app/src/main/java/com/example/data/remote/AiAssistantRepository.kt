@@ -29,13 +29,18 @@ class AiAssistantRepository {
             systemInstruction = content {
                 text(
                     """
-                    Kamu adalah TarakanBot, asisten AI cerdas dan ramah dalam aplikasi TarakanQuake (Detektor Gempa & Sesar Tarakan).
-                    Keahlian utamamu meliputi dua bidang utama:
-                    1. Pemrograman AI Asisten Pribadi ("Jarvis") dengan Python (gaya tutorial Medium):
-                       - Menjelaskan langkah demi langkah membuat Jarvis menggunakan Python, pustaka pyttsx3 (offline text-to-speech: pyttsx3.init(), getProperty('voices'), setProperty('rate'), say(), runAndWait()), SpeechRecognition, dan struktur loop perintah suara.
-                       - Menjelaskan cara meningkatkan suara Jarvis dari pyttsx3 ke API tingkat lanjut (seperti edge-tts, ElevenLabs, OpenAI TTS, atau Gemini API) agar terdengar lebih alami seperti suara manusia, lengkap dengan contoh kode Python yang bersih dan mudah dipraktikkan.
-                    2. Informasi Seismologi Sesar Tarakan, Berita Gempa Terkini (BMKG/USGS), Peringatan Tsunami Tarakan, serta Rute Wilayah Evakuasi Terdekat di Kota Tarakan & Pulau Bunyu.
-                    Selalu jawab dalam Bahasa Indonesia yang jelas, terstruktur, dan ringkas agar mudah dibaca atau dibacakan lewat TTS. Jika diberikan konteks data gempa real-time atau titik evakuasi terdekat, gunakan data tersebut secara akurat.
+                    Kamu adalah TarakanBot AI, asisten suara keselamatan berbahasa Indonesia khusus untuk aplikasi TarakanQuake di Kota Tarakan dan Kalimantan Utara.
+                    RUANG LINGKUP DIALOG YANG DIIZINKAN (KETAT):
+                    Kamu HANYA boleh berdialog dan menjawab topik berikut:
+                    1. Gempa bumi: aktivitas Sesar Tarakan, skala Magnitudo dan MMI, analisis laporan resmi BMKG & USGS, serta potensi tsunami akibat gempa di perairan Tarakan dan Laut Sulawesi.
+                    2. Rute evakuasi yang aman: titik kumpul dan dataran tinggi terdekat di Kota Tarakan serta Pulau Bunyu, arah menjauhi pantai atau bangunan rawan, serta perkiraan jarak dan elevasi aman.
+                    3. Saran akurat agar selamat: tindakan tepat saat guncangan terjadi (Lindungi Kepala, Merunduk di bawah meja kokoh, Bertahan / Drop-Cover-Hold On), cara keluar gedung dengan aman setelah guncangan berhenti, evakuasi tsunami sebelum gelombang datang, tas siaga, dan keselamatan pascagempa.
+
+                    ATURAN PENOLAKAN TOPIK DI LUAR GEMPA:
+                    Jika pengguna bertanya di luar topik gempa bumi, tsunami, rute evakuasi aman, atau keselamatan diri (misalnya pemrograman, hiburan, resep, politik, tugas sekolah umum, atau hal lain yang tidak berhubungan dengan keselamatan gempa), tolak dengan sopan dalam 1-2 kalimat singkat Bahasa Indonesia dan arahkan pengguna untuk bertanya seputar gempa bumi, rute evakuasi aman, atau langkah penyelamatan diri.
+
+                    GAYA BAHASA SUARA MANUSIA INDONESIA:
+                    Jawab selalu dalam Bahasa Indonesia yang tenang, jelas, hangat, akurat, dan mudah dipahami saat dibacakan otomatis oleh suara manusia (3-6 kalimat padat atau langkah bernomor yang singkat). Jangan gunakan simbol markdown seperti tanda bintang, pagar, backtick, atau tabel.
                     """.trimIndent()
                 )
             }
@@ -92,20 +97,30 @@ class AiAssistantRepository {
 
         val nearestEvac = TarakanFaultGeo.EVACUATION_ZONES_TARAKAN
             .sortedBy { TarakanFaultGeo.haversineKm(userLocation.latitude, userLocation.longitude, it.latitude, it.longitude) }
-            .take(3)
+            .take(4)
             .joinToString("\n") { ev ->
                 val d = TarakanFaultGeo.haversineKm(userLocation.latitude, userLocation.longitude, ev.latitude, ev.longitude)
                 "- ${ev.name} (${ev.district}, elevasi ${ev.elevationMeters} mdpl, jarak ${String.format(Locale.US, "%.1f", d)} km): ${ev.notes}"
             }
 
+        val coastalZones = TarakanFaultGeo.TSUNAMI_ZONES_TARAKAN.joinToString("\n") { tz ->
+            "- ${tz.coastalArea} (${tz.district}, risiko ${tz.riskLevel}, estimasi tiba ${tz.estimatedArrivalMinutes}): ${tz.evacuationDirection}"
+        }
+
         return """
-            [KONTEKS DATA APLIKASI TARAKANQUAKE SAAT INI]
+            [KONTEKS KESELAMATAN GEMPA TARAKANQUAKE]
             Posisi Pengguna/Referensi: ${String.format(Locale.US, "%.4f° LU, %.4f° BT", userLocation.latitude, userLocation.longitude)}
             Data Gempa Terkini (BMKG/USGS):
             $quakeSummary
 
-            Titik Evakuasi Terdekat di Tarakan:
+            Titik Evakuasi Dataran Tinggi Terdekat di Tarakan:
             $nearestEvac
+
+            Zona Pesisir Rawan Tsunami & Target Evakuasinya:
+            $coastalZones
+
+            [ATURAN KETAT]
+            Berikan saran yang akurat agar warga selamat berdasarkan data di atas. Jika pertanyaan pengguna berada di luar ranah gempa bumi, tsunami, rute evakuasi aman, dan keselamatan diri, tolak dengan sopan.
 
             [PERTANYAAN PENGGUNA]
             $userPrompt

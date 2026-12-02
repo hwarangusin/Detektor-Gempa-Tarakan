@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.Flow
 data class FeedSyncResult(
     val bmkgLoaded: Boolean,
     val usgsLoaded: Boolean,
+    val freshEvents: List<QuakeEventEntity> = emptyList(),
     val errorMessage: String? = null
 )
 
@@ -91,9 +92,15 @@ class SeismicRepository(private val dao: SeismicDao) {
             else -> null
         }
 
+        val combinedFresh = buildList {
+            if (bmkgEvents != null) addAll(bmkgEvents)
+            if (usgsEvents != null) addAll(usgsEvents)
+        }.sortedByDescending { it.occurredAtMillis }
+
         FeedSyncResult(
             bmkgLoaded = bmkgEvents != null,
             usgsLoaded = usgsEvents != null,
+            freshEvents = combinedFresh,
             errorMessage = err
         )
     }
