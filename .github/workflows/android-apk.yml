@@ -18,24 +18,53 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Accept Android SDK licenses & install SDK 36.1
+      - name: Set up Android SDK 36 & accept licenses
+        shell: bash
         run: |
-          yes | sdkmanager --licenses > /dev/null 2>&1 || true
-          sdkmanager "platform-tools" "platforms;android-36.1" "build-tools;36.0.0"
+          set -e
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -maxdepth 3 -name sdkmanager -type f 2>/dev/null | sort -V | tail -n 1 || true)"
+          fi
+          if [ -z "$SDKMANAGER" ] || [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER="$(command -v sdkmanager || true)"
+          fi
+          if [ -z "$SDKMANAGER" ]; then
+            echo "Error: sdkmanager not found under $SDK_ROOT"
+            exit 1
+          fi
+
+          echo "Using Android SDK: $SDK_ROOT"
+          echo "Using sdkmanager: $SDKMANAGER"
+
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses > /dev/null 2>&1 || true
+
+          PACKAGES=("platform-tools" "platforms;android-36" "build-tools;36.0.0")
+          if "$SDKMANAGER" --sdk_root="$SDK_ROOT" --list 2>/dev/null | grep -Eq "(^|[[:space:]])platforms;android-36\.1([[:space:]]|\||$)"; then
+            PACKAGES+=("platforms;android-36.1")
+          fi
+          if "$SDKMANAGER" --sdk_root="$SDK_ROOT" --list 2>/dev/null | grep -Eq "(^|[[:space:]])build-tools;36\.1\.0([[:space:]]|\||$)"; then
+            PACKAGES+=("build-tools;36.1.0")
+          fi
+
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" "${PACKAGES[@]}"
+
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
+          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
 
       - name: Set up Gradle 9.3.1
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: '9.3.1'
 
@@ -62,7 +91,7 @@ jobs:
           cp app/build/outputs/apk/debug/app-debug.apk dist/TarakanQuake-debug.apk
 
       - name: Upload TarakanQuake APK Artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: TarakanQuake-APK
           path: dist/TarakanQuake-debug.apk
@@ -70,7 +99,7 @@ jobs:
 
       - name: Publish GitHub Release APK (on version tag)
         if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: dist/TarakanQuake-debug.apk
           generate_release_notes: true
