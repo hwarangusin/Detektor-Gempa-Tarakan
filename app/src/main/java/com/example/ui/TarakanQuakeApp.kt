@@ -88,6 +88,7 @@ fun TarakanQuakeApp(viewModel: SeismicViewModel) {
     val sosTorchActive by viewModel.sosTorchActive.collectAsStateWithLifecycle()
     val selectedQuake by viewModel.selectedQuake.collectAsStateWithLifecycle()
     val weatherUiState by viewModel.weatherUiState.collectAsStateWithLifecycle()
+    val networkStatus by viewModel.networkStatus.collectAsStateWithLifecycle()
     val isAiSheetOpen by viewModel.isAiSheetOpen.collectAsStateWithLifecycle()
     val aiUiState by viewModel.aiUiState.collectAsStateWithLifecycle()
 
@@ -214,6 +215,7 @@ fun TarakanQuakeApp(viewModel: SeismicViewModel) {
                                     tremorLogs = tremorLogs,
                                     latestTarakanQuake = tarakanQuakes.firstOrNull() ?: filteredQuakes.firstOrNull(),
                                     userLocation = userLocation,
+                                    networkStatus = networkStatus,
                                     onToggleMonitoring = viewModel::toggleMonitoring,
                                     onStartCalibration = viewModel::startCalibration,
                                     onTestAlarm = viewModel::triggerTestAlarm,
@@ -243,6 +245,7 @@ fun TarakanQuakeApp(viewModel: SeismicViewModel) {
                             composable(AppDestination.WEATHER.route) {
                                 WeatherTarakanScreen(
                                     weatherState = weatherUiState,
+                                    networkStatus = networkStatus,
                                     onRefreshWeather = viewModel::refreshTarakanWeather,
                                     onSelectWindyLayer = viewModel::selectWindyLayer
                                 )
@@ -252,6 +255,7 @@ fun TarakanQuakeApp(viewModel: SeismicViewModel) {
                                     events = filteredQuakes,
                                     selectedFilter = selectedFilter,
                                     syncState = syncState,
+                                    networkStatus = networkStatus,
                                     onSelectFilter = viewModel::setFeedFilter,
                                     onRefresh = viewModel::refreshQuakeFeeds,
                                     onQuakeClick = viewModel::selectQuakeForDetail

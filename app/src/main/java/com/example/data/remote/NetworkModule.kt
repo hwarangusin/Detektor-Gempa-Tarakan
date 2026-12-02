@@ -4,10 +4,13 @@ import com.example.data.local.QuakeEventEntity
 import com.example.domain.TarakanFaultGeo
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
+import okhttp3.ConnectionPool
+import okhttp3.Dns
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
 import retrofit2.Retrofit
 import retrofit2.converter.moshi.MoshiConverterFactory
+import java.net.Inet6Address
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.TimeZone
@@ -18,15 +21,38 @@ object NetworkModule {
         .addLast(KotlinJsonAdapterFactory())
         .build()
 
+    // Prefer IPv4 first on dual-stack mobile/WiFi networks while keeping IPv6 fallback
+    private val ipv4PreferredDns = object : Dns {
+        override fun lookup(hostname: String) =
+            Dns.SYSTEM.lookup(hostname).sortedBy { it is Inet6Address }
+    }
+
     private val okHttpClient: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
+        .dns(ipv4PreferredDns)
+        .retryOnConnectionFailure(true)
+        .followRedirects(true)
+        .followSslRedirects(true)
+        .connectionPool(ConnectionPool(6, 3, TimeUnit.MINUTES))
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
+        .writeTimeout(15, TimeUnit.SECONDS)
+        .callTimeout(30, TimeUnit.SECONDS)
+        .addInterceptor { chain ->
+            val req = chain.request().newBuilder()
+                .header("User-Agent", "TarakanQuake/1.0 (Android; Tarakan)")
+                .header("Cache-Control", "no-cache")
+                .build()
+            chain.proceed(req)
+        }
         .addInterceptor(
             HttpLoggingInterceptor().apply {
                 level = HttpLoggingInterceptor.Level.BASIC
             }
         )
         .build()
+
+    val httpClient: OkHttpClient
+        get() = okHttpClient
 
     val bmkgApi: BmkgApiService by lazy {
         Retrofit.Builder()

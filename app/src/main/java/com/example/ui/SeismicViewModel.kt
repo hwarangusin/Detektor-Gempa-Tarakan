@@ -16,6 +16,8 @@ import com.example.data.local.SensorSettings
 import com.example.data.local.TremorLogEntity
 import com.example.data.remote.AiAssistantRepository
 import com.example.data.remote.AiStreamEvent
+import com.example.data.remote.NetworkConnectivityObserver
+import com.example.data.remote.NetworkStatusState
 import com.example.domain.GeoPoint
 import com.example.domain.MagnitudeAlarmClassifier
 import com.example.domain.MagnitudeScaleTier
@@ -89,12 +91,14 @@ class SeismicViewModel(application: Application) : AndroidViewModel(application)
     private val database = SeismicDatabase.getInstance(application)
     private val repository = SeismicRepository(database.seismicDao())
     private val weatherRepository = TarakanWeatherRepository()
-    private val aiRepository = AiAssistantRepository()
+    private val aiRepository = AiAssistantRepository(application)
+    private val connectivityObserver = NetworkConnectivityObserver(application)
     private val prefsRepo = PreferencesRepository(application)
     private val sensorEngine = SeismicSensorEngine(application)
     private val alertController = EmergencyAlertController(application)
 
     val telemetry: StateFlow<SeismographTelemetry> = sensorEngine.telemetry
+    val networkStatus: StateFlow<NetworkStatusState> = connectivityObserver.networkStatus
 
     val settings: StateFlow<SensorSettings> = prefsRepo.settingsFlow.stateIn(
         scope = viewModelScope,
@@ -307,6 +311,18 @@ class SeismicViewModel(application: Application) : AndroidViewModel(application)
                 refreshTarakanWeather()
             }
         }
+
+        // Otomatis sinkronkan ulang saat Jaringan Seluler / WiFi terhubung atau berpindah jaringan
+        viewModelScope.launch {
+            var prev = networkStatus.value
+            networkStatus.collect { current ->
+                if (current.isConnected && (!prev.isConnected || prev.transport != current.transport)) {
+                    refreshQuakeFeeds()
+                    refreshTarakanWeather()
+                }
+                prev = current
+            }
+        }
     }
 
     fun toggleMonitoring() {
@@ -516,6 +532,7 @@ class SeismicViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun refreshQuakeFeeds() {
+        connectivityObserver.refreshNow()
         viewModelScope.launch {
             _feedSyncState.value = _feedSyncState.value.copy(isLoading = true, errorMessage = null)
             val result = repository.refreshQuakeFeeds(
@@ -532,6 +549,7 @@ class SeismicViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun refreshTarakanWeather() {
+        connectivityObserver.refreshNow()
         viewModelScope.launch {
             _weatherUiState.value = _weatherUiState.value.copy(
                 isLoading = true,
@@ -698,6 +716,7 @@ class SeismicViewModel(application: Application) : AndroidViewModel(application)
 
     override fun onCleared() {
         super.onCleared()
+        connectivityObserver.unregister()
         sensorEngine.stopMonitoring()
         alertController.stopEmergencyAlarm()
         alertController.stopSosTorch()

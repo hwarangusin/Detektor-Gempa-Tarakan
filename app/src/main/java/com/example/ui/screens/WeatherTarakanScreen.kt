@@ -6,6 +6,7 @@ import android.net.Uri
 import android.view.MotionEvent
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.BorderStroke
@@ -32,10 +33,13 @@ import androidx.compose.material.icons.filled.Air
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.SignalCellularAlt
 import androidx.compose.material.icons.filled.Thermostat
 import androidx.compose.material.icons.filled.Thunderstorm
 import androidx.compose.material.icons.filled.WaterDrop
 import androidx.compose.material.icons.filled.Waves
+import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -63,6 +67,8 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.example.data.WeatherUiState
 import com.example.data.WindyTarakanLinks
 import com.example.data.WindyWeatherLayer
+import com.example.data.remote.ConnectionTransport
+import com.example.data.remote.NetworkStatusState
 import com.example.ui.components.CompactCreatorFooterBadge
 import com.example.ui.components.formatWitaTime
 import com.example.ui.theme.AmberAlert
@@ -74,6 +80,7 @@ import java.util.Locale
 @Composable
 fun WeatherTarakanScreen(
     weatherState: WeatherUiState,
+    networkStatus: NetworkStatusState = NetworkStatusState(true, ConnectionTransport.WIFI),
     onRefreshWeather: () -> Unit,
     onSelectWindyLayer: (WindyWeatherLayer) -> Unit,
     modifier: Modifier = Modifier
@@ -216,6 +223,39 @@ fun WeatherTarakanScreen(
                             modifier = Modifier.fillMaxWidth(),
                             color = SignalCyan
                         )
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+                    val netColor = if (networkStatus.isConnected) SafeEmerald else CrimsonSiren
+                    val netIcon = when (networkStatus.transport) {
+                        ConnectionTransport.CELLULAR -> Icons.Filled.SignalCellularAlt
+                        ConnectionTransport.WIFI, ConnectionTransport.OTHER -> Icons.Filled.Wifi
+                        ConnectionTransport.OFFLINE -> Icons.Filled.WifiOff
+                    }
+                    Surface(
+                        color = netColor.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(999.dp),
+                        border = BorderStroke(1.dp, netColor.copy(alpha = 0.4f)),
+                        modifier = Modifier.testTag("weather_network_badge")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = netIcon,
+                                contentDescription = networkStatus.statusText,
+                                tint = netColor,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "${networkStatus.statusText} • Siap Data Seluler & WiFi",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = netColor
+                            )
+                        }
                     }
 
                     Spacer(modifier = Modifier.height(8.dp))
@@ -408,6 +448,7 @@ fun WeatherTarakanScreen(
                     ) {
                         WindyTarakanWebView(
                             url = embedUrl,
+                            isOnline = networkStatus.isConnected,
                             modifier = Modifier.fillMaxSize()
                         )
                     }
@@ -553,6 +594,7 @@ private fun WeatherMetricSlotCard(
 @Composable
 private fun WindyTarakanWebView(
     url: String,
+    isOnline: Boolean,
     modifier: Modifier = Modifier
 ) {
     AndroidView(
@@ -561,6 +603,8 @@ private fun WindyTarakanWebView(
             WebView(ctx).apply {
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
+                settings.cacheMode = WebSettings.LOAD_DEFAULT
+                settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                 settings.loadWithOverviewMode = true
                 settings.useWideViewPort = true
                 settings.builtInZoomControls = true
@@ -597,14 +641,22 @@ private fun WindyTarakanWebView(
                     }
                     false
                 }
-                tag = url
+                tag = url to isOnline
                 loadUrl(url)
             }
         },
         update = { webView ->
-            if (webView.tag != url) {
-                webView.tag = url
+            val currentTag = webView.tag as? Pair<*, *>
+            val prevUrl = currentTag?.first as? String
+            val prevOnline = currentTag?.second as? Boolean
+            if (prevUrl != url) {
+                webView.tag = url to isOnline
                 webView.loadUrl(url)
+            } else if (prevOnline == false && isOnline) {
+                webView.tag = url to true
+                webView.loadUrl(url)
+            } else if (prevOnline != isOnline) {
+                webView.tag = url to isOnline
             }
         },
         onRelease = { webView ->

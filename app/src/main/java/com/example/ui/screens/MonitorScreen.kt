@@ -60,6 +60,8 @@ import com.example.data.local.QuakeEventEntity
 import com.example.data.local.SensitivityProfile
 import com.example.data.local.SensorSettings
 import com.example.data.local.TremorLogEntity
+import com.example.data.remote.ConnectionTransport
+import com.example.data.remote.NetworkStatusState
 import com.example.domain.GeoPoint
 import com.example.domain.MagnitudeScaleTier
 import com.example.domain.TarakanFaultGeo
@@ -82,6 +84,7 @@ fun MonitorScreen(
     tremorLogs: List<TremorLogEntity>,
     latestTarakanQuake: QuakeEventEntity?,
     userLocation: GeoPoint,
+    networkStatus: NetworkStatusState = NetworkStatusState(true, ConnectionTransport.WIFI),
     onToggleMonitoring: () -> Unit,
     onStartCalibration: () -> Unit,
     onTestAlarm: () -> Unit,
@@ -165,6 +168,12 @@ fun MonitorScreen(
                         text = "Seismograf Tarakan–Kaltara",
                         style = MaterialTheme.typography.headlineSmall,
                         color = MaterialTheme.colorScheme.onSurface
+                    )
+
+                    Text(
+                        text = "${networkStatus.statusText} • BMKG/USGS Terhubung",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (networkStatus.isConnected) SafeEmerald else CrimsonSiren
                     )
 
                     Text(

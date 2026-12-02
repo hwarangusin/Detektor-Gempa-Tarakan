@@ -1,10 +1,12 @@
 package com.example.data.remote
 
+import android.content.Context
 import android.util.Log
 import com.example.data.local.QuakeEventEntity
 import com.example.domain.GeoPoint
 import com.example.domain.TarakanFaultGeo
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.content
 import kotlinx.coroutines.CancellationException
@@ -22,8 +24,13 @@ sealed interface AiStreamEvent {
     data class Error(val message: String) : AiStreamEvent
 }
 
-class AiAssistantRepository {
+class AiAssistantRepository(context: Context) {
+    private val appContext: Context = context.applicationContext ?: context
+
     private val model by lazy {
+        if (FirebaseApp.getApps(appContext).isEmpty()) {
+            FirebaseApp.initializeApp(appContext)
+        }
         Firebase.ai.generativeModel(
             modelName = "gemini-3.8-flash",
             systemInstruction = content {
@@ -52,6 +59,18 @@ class AiAssistantRepository {
         userLocation: GeoPoint,
         recentQuakes: List<QuakeEventEntity>
     ): Flow<AiStreamEvent> = flow {
+        if (FirebaseApp.getApps(appContext).isEmpty()) {
+            val initialized = runCatching { FirebaseApp.initializeApp(appContext) }.getOrNull()
+            if (initialized == null && FirebaseApp.getApps(appContext).isEmpty()) {
+                emit(
+                    AiStreamEvent.Error(
+                        "Layanan AI belum aktif karena konfigurasi Firebase belum termuat di APK. Bangun ulang aplikasi dengan app/google-services.json yang valid."
+                    )
+                )
+                return@flow
+            }
+        }
+
         val contextPrompt = buildContextualPrompt(userPrompt, userLocation, recentQuakes)
         val accumulated = StringBuilder()
 

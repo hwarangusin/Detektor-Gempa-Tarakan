@@ -17,19 +17,27 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -39,9 +47,16 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
+import com.example.data.remote.NetworkModule
 import com.example.ui.theme.AmberAlert
 import com.example.ui.theme.SafeEmerald
 import com.example.ui.theme.SignalCyan
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.Request
+import org.json.JSONObject
 
 @Composable
 fun CreatorMiniLogo(
@@ -154,6 +169,9 @@ fun AppInformationCard(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+    var isCheckingUpdate by remember { mutableStateOf(false) }
+    var updateStatusText by remember { mutableStateOf<String?>(null) }
 
     Card(
         modifier = modifier
@@ -212,27 +230,65 @@ fun AppInformationCard(
                 )
             }
 
-            OutlinedButton(
+            Button(
+                enabled = !isCheckingUpdate,
                 onClick = {
-                    val intent = Intent(
-                        Intent.ACTION_VIEW,
-                        Uri.parse("https://github.com/hwarangusin/Detektor-Gempa-Tarakan")
-                    )
-                    runCatching { context.startActivity(intent) }
+                    isCheckingUpdate = true
+                    updateStatusText = "Memeriksa pembaruan aplikasi..."
+                    coroutineScope.launch {
+                        val checkResult = checkLatestReleaseUrl()
+                        isCheckingUpdate = false
+                        val targetUrl = checkResult.downloadOrPageUrl
+                        updateStatusText = checkResult.statusMessage
+                        if (targetUrl != null) {
+                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl)).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            runCatching { context.startActivity(intent) }
+                        }
+                    }
                 },
                 shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = SignalCyan,
+                    contentColor = Color(0xFF06131D)
+                ),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(48.dp)
-                    .testTag("github_repo_button")
+                    .testTag("app_update_button")
             ) {
-                Icon(
-                    imageVector = Icons.Filled.Code,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
+                if (isCheckingUpdate) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = Color(0xFF06131D)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "Memeriksa Update...",
+                        fontWeight = FontWeight.Bold
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Filled.SystemUpdate,
+                        contentDescription = "Update Aplikasi",
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "Update",
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
+            updateStatusText?.let { status ->
+                Text(
+                    text = "$status (Versi terpasang: v${BuildConfig.VERSION_NAME})",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = SignalCyan
                 )
-                Spacer(Modifier.width(8.dp))
-                Text("GitHub: hwarangusin/Detektor-Gempa-Tarakan")
             }
 
             Text(
@@ -241,5 +297,54 @@ fun AppInformationCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
+    }
+}
+
+private data class AppUpdateCheckResult(
+    val downloadOrPageUrl: String?,
+    val statusMessage: String
+)
+
+private suspend fun checkLatestReleaseUrl(): AppUpdateCheckResult = withContext(Dispatchers.IO) {
+    val apiEndpoint = "https://api.github.com/repos/hwarangusin/Detektor-Gempa-Tarakan/releases/latest"
+    val fallbackReleasesPage = "https://github.com/hwarangusin/Detektor-Gempa-Tarakan/releases"
+    runCatching {
+        val request = Request.Builder()
+            .url(apiEndpoint)
+            .header("Accept", "application/vnd.github+json")
+            .build()
+        NetworkModule.httpClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                return@use AppUpdateCheckResult(
+                    downloadOrPageUrl = fallbackReleasesPage,
+                    statusMessage = "Membuka halaman update versi terbaru."
+                )
+            }
+            val bodyStr = response.body?.string().orEmpty()
+            val json = JSONObject(bodyStr)
+            val tagName = json.optString("tag_name", "").ifBlank { "terbaru" }
+            val htmlUrl = json.optString("html_url", fallbackReleasesPage)
+            val assets = json.optJSONArray("assets")
+            var apkDownloadUrl: String? = null
+            if (assets != null) {
+                for (i in 0 until assets.length()) {
+                    val asset = assets.optJSONObject(i) ?: continue
+                    val downloadUrl = asset.optString("browser_download_url", "")
+                    if (downloadUrl.endsWith(".apk", ignoreCase = true)) {
+                        apkDownloadUrl = downloadUrl
+                        break
+                    }
+                }
+            }
+            AppUpdateCheckResult(
+                downloadOrPageUrl = apkDownloadUrl ?: htmlUrl,
+                statusMessage = "Update $tagName siap dibuka."
+            )
+        }
+    }.getOrElse {
+        AppUpdateCheckResult(
+            downloadOrPageUrl = null,
+            statusMessage = "Gagal memeriksa update. Periksa koneksi internet Anda."
+        )
     }
 }

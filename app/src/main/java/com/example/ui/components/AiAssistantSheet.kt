@@ -3,11 +3,13 @@ package com.example.ui.components
 import android.content.Intent
 import android.media.AudioAttributes
 import android.net.Uri
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
+import android.util.Log
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -31,6 +33,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Directions
 import androidx.compose.material.icons.filled.GraphicEq
@@ -38,8 +42,6 @@ import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Newspaper
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.filled.VolumeOff
-import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -93,6 +95,7 @@ fun AiAssistantSheet(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val appContext = remember(context) { context.applicationContext ?: context }
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var selectedTab by remember { mutableIntStateOf(0) } // 0 = Suara AI Indonesia, 1 = Info BMKG/USGS, 2 = Evakuasi Terdekat
@@ -103,114 +106,135 @@ fun AiAssistantSheet(
     var speakingMessageId by remember { mutableStateOf<String?>(null) }
     var lastAutoSpokenId by remember { mutableStateOf(aiState.messages.lastOrNull()?.id) }
 
-    // On-device natural Indonesian human-voice TextToSpeech
-    val tts = remember(context) {
-        var instance: TextToSpeech? = null
-        instance = TextToSpeech(context) { status ->
+    // On-device natural Indonesian human-voice TextToSpeech using applicationContext (prevents leaks & races)
+    val tts = remember(appContext) {
+        val ref = arrayOfNulls<TextToSpeech>(1)
+        val engine = TextToSpeech(appContext) { status ->
+            val currentTts = ref[0] ?: return@TextToSpeech
             if (status == TextToSpeech.SUCCESS) {
-                instance?.setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                        .build()
-                )
-                val indonesianLocale = Locale.forLanguageTag("id-ID")
-                val idResult = instance?.setLanguage(indonesianLocale)
-                val idVoices = runCatching {
-                    instance?.voices.orEmpty().filter { voice ->
-                        val lang = voice.locale?.language?.lowercase(Locale.ROOT)
-                        lang == "id" || lang == "in"
-                    }
-                }.getOrDefault(emptyList())
-
-                val bestHumanVoice = idVoices
-                    .filterNot { it.name.contains("robot", ignoreCase = true) }
-                    .sortedWith(
-                        compareByDescending<Voice> { it.quality }
-                            .thenByDescending { it.locale?.country.equals("ID", ignoreCase = true) }
-                            .thenByDescending {
-                                val lower = it.name.lowercase(Locale.ROOT)
-                                lower.contains("network") ||
-                                    lower.contains("wavenet") ||
-                                    lower.contains("neural") ||
-                                    lower.contains("natural")
-                            }
-                            .thenBy { it.latency }
+                runCatching {
+                    currentTts.setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build()
                     )
-                    .firstOrNull()
-
-                if (bestHumanVoice != null) {
-                    instance?.voice = bestHumanVoice
-                }
-                instance?.setSpeechRate(0.98f)
-                instance?.setPitch(1.02f)
-
-                instance?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                    override fun onStart(utteranceId: String?) {
-                        val baseId = utteranceId?.substringBefore("__seg_")
-                        mainHandler.post { speakingMessageId = baseId }
+                    val primaryId = Locale.forLanguageTag("id-ID")
+                    var idResult = currentTts.setLanguage(primaryId)
+                    if (idResult == TextToSpeech.LANG_MISSING_DATA || idResult == TextToSpeech.LANG_NOT_SUPPORTED) {
+                        idResult = currentTts.setLanguage(
+                            Locale.Builder().setLanguage("in").setRegion("ID").build()
+                        )
                     }
 
-                    override fun onDone(utteranceId: String?) {
-                        if (utteranceId == null) return
-                        val baseId = utteranceId.substringBefore("__seg_")
-                        val isLast = utteranceId.endsWith("__last") || !utteranceId.contains("__seg_")
-                        if (isLast) {
+                    val idVoices = runCatching {
+                        currentTts.voices.orEmpty().filter { voice ->
+                            val lang = voice.locale?.language?.lowercase(Locale.ROOT)
+                            lang == "id" || lang == "in"
+                        }
+                    }.getOrDefault(emptyList())
+
+                    val bestHumanVoice = idVoices
+                        .filterNot { it.name.contains("robot", ignoreCase = true) }
+                        .sortedWith(
+                            compareByDescending<Voice> { it.quality }
+                                .thenByDescending { it.locale?.country.equals("ID", ignoreCase = true) }
+                                .thenByDescending {
+                                    val lower = it.name.lowercase(Locale.ROOT)
+                                    lower.contains("network") ||
+                                        lower.contains("wavenet") ||
+                                        lower.contains("neural") ||
+                                        lower.contains("natural")
+                                }
+                                .thenBy { it.latency }
+                        )
+                        .firstOrNull()
+
+                    if (bestHumanVoice != null) {
+                        currentTts.voice = bestHumanVoice
+                    }
+                    currentTts.setSpeechRate(0.98f)
+                    currentTts.setPitch(1.02f)
+
+                    currentTts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                        override fun onStart(utteranceId: String?) {
+                            val baseId = utteranceId?.substringBefore("__seg_")
+                            mainHandler.post { speakingMessageId = baseId }
+                        }
+
+                        override fun onDone(utteranceId: String?) {
+                            if (utteranceId == null) return
+                            val baseId = utteranceId.substringBefore("__seg_")
+                            val isLast = utteranceId.endsWith("__last") || !utteranceId.contains("__seg_")
+                            if (isLast) {
+                                mainHandler.post {
+                                    if (speakingMessageId == baseId) speakingMessageId = null
+                                }
+                            }
+                        }
+
+                        @Deprecated("Deprecated in Java")
+                        override fun onError(utteranceId: String?) {
+                            val baseId = utteranceId?.substringBefore("__seg_")
                             mainHandler.post {
                                 if (speakingMessageId == baseId) speakingMessageId = null
                             }
                         }
-                    }
 
-                    @Deprecated("Deprecated in Java")
-                    override fun onError(utteranceId: String?) {
-                        val baseId = utteranceId?.substringBefore("__seg_")
-                        mainHandler.post {
-                            if (speakingMessageId == baseId) speakingMessageId = null
+                        override fun onError(utteranceId: String?, errorCode: Int) {
+                            Log.w("TarakanTts", "TTS utterance error code=$errorCode")
+                            val baseId = utteranceId?.substringBefore("__seg_")
+                            mainHandler.post {
+                                if (speakingMessageId == baseId) speakingMessageId = null
+                            }
+                        }
+                    })
+
+                    mainHandler.post {
+                        isTtsReady = true
+                        voiceStatusLabel = when {
+                            idResult == TextToSpeech.LANG_MISSING_DATA ||
+                                idResult == TextToSpeech.LANG_NOT_SUPPORTED -> {
+                                "Suara Otomatis (Default Perangkat)"
+                            }
+                            bestHumanVoice != null && bestHumanVoice.quality >= Voice.QUALITY_HIGH -> {
+                                "Suara Otomatis Indonesia (HD)"
+                            }
+                            else -> "Suara Otomatis Indonesia"
                         }
                     }
-
-                    override fun onError(utteranceId: String?, errorCode: Int) {
-                        val baseId = utteranceId?.substringBefore("__seg_")
-                        mainHandler.post {
-                            if (speakingMessageId == baseId) speakingMessageId = null
-                        }
-                    }
-                })
-
-                mainHandler.post {
-                    isTtsReady = true
-                    voiceStatusLabel = when {
-                        idResult == TextToSpeech.LANG_MISSING_DATA ||
-                            idResult == TextToSpeech.LANG_NOT_SUPPORTED -> {
-                            "Suara Otomatis Indonesia"
-                        }
-                        bestHumanVoice != null && bestHumanVoice.quality >= Voice.QUALITY_HIGH -> {
-                            "Suara Otomatis Indonesia (HD)"
-                        }
-                        else -> "Suara Otomatis Indonesia"
+                }.onFailure { err ->
+                    Log.e("TarakanTts", "Failed configuring Indonesian TTS", err)
+                    mainHandler.post {
+                        isTtsReady = false
+                        voiceStatusLabel = "Suara TTS Gagal Diinisialisasi"
                     }
                 }
             } else {
+                Log.w("TarakanTts", "TextToSpeech init failed with status=$status")
                 mainHandler.post {
                     isTtsReady = false
-                    voiceStatusLabel = "Suara TTS Tidak Tersedia"
+                    voiceStatusLabel = "Mesin Suara TTS Tidak Tersedia"
                 }
             }
         }
-        instance
+        ref[0] = engine
+        engine
     }
 
     val speakIndonesian: (String, String) -> Unit = remember(tts) {
         { messageId, rawText ->
             val cleanText = sanitizeForIndonesianHumanSpeech(rawText)
-            if (cleanText.isNotBlank() && tts != null) {
+            if (cleanText.isNotBlank() && isTtsReady) {
                 val segments = splitForSmoothSpeech(cleanText)
+                val speakParams = Bundle().apply {
+                    putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
+                }
                 segments.forEachIndexed { index, chunk ->
                     val queueMode = if (index == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
                     val suffix = if (index == segments.lastIndex) "__last" else ""
                     val utteranceId = "${messageId}__seg_${index}${suffix}"
-                    tts.speak(chunk, queueMode, null, utteranceId)
+                    tts.speak(chunk, queueMode, speakParams, utteranceId)
                 }
             }
         }
@@ -234,8 +258,8 @@ fun AiAssistantSheet(
 
     DisposableEffect(tts) {
         onDispose {
-            tts?.stop()
-            tts?.shutdown()
+            tts.stop()
+            tts.shutdown()
         }
     }
 
@@ -325,14 +349,18 @@ fun AiAssistantSheet(
                     onClick = {
                         voiceEnabled = !voiceEnabled
                         if (!voiceEnabled) {
-                            tts?.stop()
+                            tts.stop()
                             speakingMessageId = null
                         }
                     },
                     modifier = Modifier.testTag("ai_tts_toggle")
                 ) {
                     Icon(
-                        imageVector = if (voiceEnabled) Icons.Filled.VolumeUp else Icons.Filled.VolumeOff,
+                        imageVector = if (voiceEnabled) {
+                            Icons.AutoMirrored.Filled.VolumeUp
+                        } else {
+                            Icons.AutoMirrored.Filled.VolumeOff
+                        },
                         contentDescription = if (voiceEnabled) {
                             "Matikan suara manusia Indonesia"
                         } else {
@@ -438,7 +466,7 @@ fun AiAssistantSheet(
                                 isSpeaking = isSpeakingThis,
                                 onToggleSpeak = {
                                     if (isSpeakingThis) {
-                                        tts?.stop()
+                                        tts.stop()
                                         speakingMessageId = null
                                     } else {
                                         speakIndonesian(msg.id, msg.text)
@@ -697,7 +725,7 @@ private fun ChatBubble(
                             modifier = Modifier.size(32.dp)
                         ) {
                             Icon(
-                                imageVector = if (isSpeaking) Icons.Filled.Stop else Icons.Filled.VolumeUp,
+                                imageVector = if (isSpeaking) Icons.Filled.Stop else Icons.AutoMirrored.Filled.VolumeUp,
                                 contentDescription = if (isSpeaking) {
                                     "Hentikan suara AI"
                                 } else {

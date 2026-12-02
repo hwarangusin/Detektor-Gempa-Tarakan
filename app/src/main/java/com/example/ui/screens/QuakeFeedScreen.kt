@@ -38,6 +38,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.local.QuakeEventEntity
+import com.example.data.remote.ConnectionTransport
+import com.example.data.remote.NetworkStatusState
 import com.example.ui.FeedSyncUiState
 import com.example.ui.QuakeFeedFilter
 import com.example.ui.components.formatWitaTime
@@ -52,6 +54,7 @@ fun QuakeFeedScreen(
     events: List<QuakeEventEntity>,
     selectedFilter: QuakeFeedFilter,
     syncState: FeedSyncUiState,
+    networkStatus: NetworkStatusState = NetworkStatusState(true, ConnectionTransport.WIFI),
     onSelectFilter: (QuakeFeedFilter) -> Unit,
     onRefresh: () -> Unit,
     onQuakeClick: (QuakeEventEntity) -> Unit,
@@ -81,6 +84,11 @@ fun QuakeFeedScreen(
                         text = "Sumber Data Resmi: BMKG & USGS (Waktu WITA)",
                         style = MaterialTheme.typography.labelSmall,
                         color = SafeEmerald
+                    )
+                    Text(
+                        text = "${networkStatus.statusText} • Sinkronisasi Seluler & WiFi aktif",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (networkStatus.isConnected) SignalCyan else CrimsonSiren
                     )
                 }
                 if (syncState.isLoading) {

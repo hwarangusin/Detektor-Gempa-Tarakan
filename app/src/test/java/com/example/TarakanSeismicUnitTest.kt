@@ -183,4 +183,24 @@ class TarakanSeismicUnitTest {
         assertEquals("WASPADA BADAI PETIR", stormSnapshot.stormStatusLabel)
         assertEquals("Badai Petir", stormSnapshot.weatherConditionText)
     }
+
+    @Test
+    fun networkStatusState_formatsCellularWifiAndOfflineLabels() {
+        val cellular = com.example.data.remote.NetworkStatusState(
+            isConnected = true,
+            transport = com.example.data.remote.ConnectionTransport.CELLULAR
+        )
+        val wifi = com.example.data.remote.NetworkStatusState(
+            isConnected = true,
+            transport = com.example.data.remote.ConnectionTransport.WIFI
+        )
+        val offline = com.example.data.remote.NetworkStatusState(
+            isConnected = false,
+            transport = com.example.data.remote.ConnectionTransport.OFFLINE
+        )
+
+        assertTrue(cellular.statusText.contains("Jaringan Seluler"))
+        assertTrue(wifi.statusText.contains("WiFi"))
+        assertTrue(offline.statusText.contains("Offline"))
+    }
 }
