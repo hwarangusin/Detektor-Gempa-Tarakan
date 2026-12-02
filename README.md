@@ -23,6 +23,8 @@ Repositori resmi: [`hwarangusin/Detektor-Gempa-Tarakan`](https://github.com/hwar
 ## Build APK Otomatis (GitHub Actions)
 Repositori ini dilengkapi workflow `.github/workflows/android-apk.yml` yang otomatis menjalankan unit test dan membangun `TarakanQuake-debug.apk` setiap kali ada *push* ke `main`/`master` atau *tag* rilis (`v*`). Unduh APK langsung dari tab **Actions → TarakanQuake-APK** atau menu **Releases**.
 
+> **Catatan Firebase AI (TarakanBot AI):** Jika `app/google-services.json` tidak ikut terunggah ke GitHub, tambahkan **GitHub Repository Secret** bernama `GOOGLE_SERVICES_JSON_BASE64` (atau `GOOGLE_SERVICES_JSON`) di **Settings → Secrets and variables → Actions** agar workflow otomatis menyertakan konfigurasi Firebase saat membangun APK.
+
 ## Sumber Data Resmi
 - **BMKG** (Badan Meteorologi, Klimatologi, dan Geofisika) — Data Terbuka TEWS
 - **USGS** Earthquake Hazards Program (GeoJSON API)

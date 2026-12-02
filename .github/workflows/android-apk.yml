@@ -69,7 +69,8 @@ jobs:
           gradle-version: '9.3.1'
           cache-read-only: false
 
-      - name: Prepare debug keystore & secrets file
+      - name: Prepare debug keystore, Firebase config & secrets file
+        shell: bash
         run: |
           if [ -f debug.keystore.base64 ]; then
             base64 -d debug.keystore.base64 > debug.keystore
@@ -79,6 +80,27 @@ jobs:
               -keyalg RSA -keysize 2048 -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
           fi
+
+          if [ ! -f app/google-services.json ]; then
+            if [ -n "${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}" ]; then
+              printf '%s' "${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}" | base64 -d > app/google-services.json
+              echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON_BASE64 secret."
+            elif [ -n "${{ secrets.GOOGLE_SERVICES_JSON }}" ]; then
+              printf '%s' "${{ secrets.GOOGLE_SERVICES_JSON }}" > app/google-services.json
+              echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON secret."
+            else
+              echo "::warning::app/google-services.json is missing! TarakanBot AI needs app/google-services.json (or GitHub Secret GOOGLE_SERVICES_JSON_BASE64 / GOOGLE_SERVICES_JSON)."
+            fi
+          fi
+
+          if [ -f app/google-services.json ]; then
+            if grep -q "com.aistudio.tarakanquake.kltzrq" app/google-services.json; then
+              echo "Verified app/google-services.json contains com.aistudio.tarakanquake.kltzrq."
+            else
+              echo "::warning::app/google-services.json does not contain package com.aistudio.tarakanquake.kltzrq."
+            fi
+          fi
+
           [ -f .env ] || touch .env
 
       - name: Build Debug APK

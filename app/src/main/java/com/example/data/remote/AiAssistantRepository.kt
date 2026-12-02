@@ -59,12 +59,26 @@ class AiAssistantRepository(context: Context) {
         userLocation: GeoPoint,
         recentQuakes: List<QuakeEventEntity>
     ): Flow<AiStreamEvent> = flow {
+        val googleAppIdRes = appContext.resources.getIdentifier(
+            "google_app_id",
+            "string",
+            appContext.packageName
+        )
+        if (googleAppIdRes == 0 || appContext.getString(googleAppIdRes).isBlank()) {
+            emit(
+                AiStreamEvent.Error(
+                    "Konfigurasi Firebase (app/google-services.json) tidak ikut terkemas dalam APK ini. Aktifkan Secret GOOGLE_SERVICES_JSON_BASE64 / GOOGLE_SERVICES_JSON di GitHub Actions atau jalankan APK resmi dari AI Studio agar TarakanBot AI aktif."
+                )
+            )
+            return@flow
+        }
+
         if (FirebaseApp.getApps(appContext).isEmpty()) {
             val initialized = runCatching { FirebaseApp.initializeApp(appContext) }.getOrNull()
             if (initialized == null && FirebaseApp.getApps(appContext).isEmpty()) {
                 emit(
                     AiStreamEvent.Error(
-                        "Layanan AI belum aktif karena konfigurasi Firebase belum termuat di APK. Bangun ulang aplikasi dengan app/google-services.json yang valid."
+                        "Gagal menginisialisasi FirebaseApp dari konfigurasi aplikasi. Periksa kembali app/google-services.json."
                     )
                 )
                 return@flow
@@ -97,7 +111,17 @@ class AiAssistantRepository(context: Context) {
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "Firebase AI generation failed", e)
-            emit(AiStreamEvent.Error(e.localizedMessage ?: "Gagal menghubungi asisten AI Gemini."))
+            val rawMsg = e.localizedMessage.orEmpty()
+            val friendlyMsg = if (
+                rawMsg.contains("403") ||
+                rawMsg.contains("AppCheck", ignoreCase = true) ||
+                rawMsg.contains("app check", ignoreCase = true)
+            ) {
+                "Verifikasi App Check Firebase AI ditolak (HTTP 403). Jalankan melalui Streaming Emulator AI Studio atau build Release dengan reCAPTCHA yang valid."
+            } else {
+                rawMsg.ifBlank { "Gagal menghubungi asisten AI Gemini. Periksa koneksi Seluler/WiFi Anda." }
+            }
+            emit(AiStreamEvent.Error(friendlyMsg))
         }
     }
 
