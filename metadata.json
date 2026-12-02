@@ -1,0 +1,6 @@
+{
+  "name": "TarakanQuake",
+  "description": "Detektor gempa sensitif dan pemantau zona Sesar Tarakan, Kalimantan Utara dengan seismograf tri-aksial real-time, radar patahan, serta data langsung BMKG dan USGS.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

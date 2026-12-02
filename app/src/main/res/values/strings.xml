@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">TarakanQuake</string>
+
+    <!-- Navigation -->
+    <string name="nav_monitor">Monitor</string>
+    <string name="nav_radar">Radar Sesar</string>
+    <string name="nav_feed">Info Gempa</string>
+    <string name="nav_safety">Siaga</string>
+
+    <!-- Status & Zone -->
+    <string name="zone_title">ZONA SESAR TARAKAN • KALTARA</string>
+    <string name="status_safe">AMAN • STABIL</string>
+    <string name="status_monitoring">SIAGA AKTIF</string>
+    <string name="status_calibrating">MENGKALIBRASI</string>
+    <string name="status_warning">GETARAN TERDETEKSI</string>
+    <string name="status_danger">DARURAT GEMPA</string>
+
+    <!-- Actions -->
+    <string name="action_start_monitor">Aktifkan Detektor</string>
+    <string name="action_stop_monitor">Hentikan Detektor</string>
+    <string name="action_calibrate">Kalibrasi Meja (3 dtk)</string>
+    <string name="action_test_alarm">Uji Alarm</string>
+    <string name="action_stop_alarm">Matikan Alarm</string>
+    <string name="action_false_positive">Tandai Bukan Gempa</string>
+    <string name="action_refresh">Segarkan Data</string>
+    <string name="action_grant_location">Gunakan Lokasi Saya</string>
+
+    <!-- Attribution & Info -->
+    <string name="data_attribution">Sumber Data Resmi: BMKG &amp; USGS</string>
+    <string name="fault_description">Sesar Tarakan merupakan sesar geser aktif kerak dangkal (~10 km) sepanjang &gt;100 km melintasi Pulau Tarakan, Pulau Bunyu, hingga Laut Sulawesi dengan potensi hingga M 7,0.</string>
+</resources>
